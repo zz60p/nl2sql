@@ -1,0 +1,10 @@
+{"id": 1, "sql": "SELECT SUM(call_cnt) AS 人工话务总量 FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';"}
+{"id": 2, "sql": "SELECT SUM(call_cnt) FROM call_overview_total_day WHERE strftime('%Y-%m', busi_time)='2024-01';"}
+{"id": 3, "sql": "SELECT SUM(call_cnt) FROM call_overview_total_day WHERE strftime('%Y', busi_time)='2024';"}
+{"id": 4, "sql": "SELECT SUM(connect_cnt) FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';"}
+{"id": 5, "sql": "SELECT SUM(connect_cnt) FROM call_overview_total_day WHERE strftime('%Y-%m', busi_time)='2024-01';"}
+{"id": 6, "sql": "SELECT SUM(connect_cnt) FROM call_overview_total_day WHERE strftime('%Y', busi_time)='2024';"}
+{"id": 7, "sql": "SELECT ROUND(1.0 * SUM(satisfaction_cnt) / SUM(call_cnt) * 100, 2) AS 市民满意率百分比 FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';"}
+{"id": 8, "sql": "SELECT ROUND(1.0 * SUM(satisfaction_cnt) / SUM(call_cnt) * 100, 2) AS 市民满意率百分比 FROM call_overview_total_day WHERE strftime('%Y-%m', busi_time)='2024-01';"}
+{"id": 9, "sql": "SELECT ROUND(1.0 * SUM(satisfaction_cnt) / SUM(call_cnt) * 100, 2) AS 市民满意率百分比 FROM call_overview_total_day WHERE strftime('%Y', busi_time)='2024';"}
+{"id": 10, "sql": "SELECT ROUND(1.0 * SUM(reply_on_time_cnt) / SUM(call_cnt) * 100, 2) AS 即时答复率百分比 FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';"}

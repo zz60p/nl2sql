@@ -1,0 +1,759 @@
+========== 运行环境 ==========
+[Path] base_path     = F:\ai_compete\nl2sql-baseline
+[Path] data_path     = F:\ai_compete\nl2sql-baseline\data
+[Path] db_sqlite_url = F:\ai_compete\nl2sql-baseline\data\data.db
+=============================
+
+
+============================================================
+【Question #1】请问2024年1月1日人工话务总量是多少单？
+============================================================
+【Step 1 | few-shot 检索结果】
+- 示例1 | score=5.186 | 问题: 请问2024年1月1日人工话务总量是多少单？
+- 示例2 | score=0.000 | 问题: 请问2024年1月人工话务总量是多少单？
+- 示例3 | score=0.000 | 问题: 请问2024年人工话务总量是多少单？
+- 示例4 | score=0.000 | 问题: 请问2024年1月1日人工接通总量是多少单？
+【Step 1 | few-shot 文本块（注入到提示）】
+【示例1 | score=5.186】
+问题: 请问2024年1月1日人工话务总量是多少单？
+SQL: SELECT SUM(call_cnt) AS 人工话务总量 FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';
+
+【示例2 | score=0.000】
+问题: 请问2024年1月人工话务总量是多少单？
+SQL: SELECT SUM(call_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strftime('%Y-%m', busi_time)='2024-01';
+
+【示例3 | score=0.000】
+问题: 请问2024年人工话务总量是多少单？
+SQL: SELECT SUM(call_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strftime('%Y', busi_time)='2024';
+
+【示例4 | score=0.000】
+问题: 请问2024年1月1日人工接通总量是多少单？
+SQL: SELECT SUM(connect_cnt) FROM call_overview_total_day AS 人工接通总量 WHERE date(busi_time) = '2024-01-01';
+
+【Step 2 | 相关表（按相关度 Top-N）】
+- call_overview_total_day
+- call_connect_total_day
+- area_items_total_day
+- accept_src_items_total_day
+- order_type_items_total_day
+- item_bmh_total_day
+【Step 2 | schema 文本块（注入到提示）】
+TABLE call_overview_total_day(md_id INTEGER, busi_time TEXT, satisfaction_cnt INTEGER, unsatisfaction_cnt INTEGER, reply_on_time_cnt INTEGER, call_cnt INTEGER, connect_cnt INTEGER)
+TABLE call_connect_total_day(md_id INTEGER, busi_time TEXT, hand_up_type TEXT, hand_up_cnt INTEGER)
+TABLE area_items_total_day(md_id INTEGER, area_name TEXT, busi_time TEXT, total_num INTEGER)
+TABLE accept_src_items_total_day(md_id INTEGER, accept_src_name TEXT, accept_src_cd TEXT, busi_time TEXT, total_num INTEGER)
+TABLE order_type_items_total_day(md_id INTEGER, busi_time TEXT, order_type_name TEXT, order_type_cd TEXT, total_num INTEGER)
+TABLE item_bmh_total_day(md_id INTEGER, busi_time TEXT, reply_total INTEGER, receive_cnt INTEGER, handle_cnt INTEGER, hot_line_handle_cnt INTEGER, reply_on_time_cnt REAL, chan_type INTEGER)
+【Step 2 | 先验信息（外键/业务别名）】
+（无外键/别名可用）
+【Step 3 | Prompt 预览】
+你是一个严格的 Text-to-SQL 助手。根据给定的数据库结构与示例，生成可在 SQLite 直接执行的 SQL。
+
+【生成规则】
+1) 仅输出一条完整的 SQLite 查询语句（以分号结尾），不得输出解释或多余文本；
+2) 列名/表名必须来自给定 schema；需要连接时请使用外键提示；
+3) 若题意含聚合/去重/排序/过滤，请在 SQL 中显式体现；
+4) 若题意不要求修改数据，禁止使用写操作（INSERT/UPDATE/DELETE）；
+5) 仅允许一条 SELECT 语句；
+
+【数据库结构（子集）】
+TABLE call_overview_total_day(md_id INTEGER, busi_time TEXT, satisfaction_cnt INTEGER, unsatisfaction_cnt INTEGER, reply_on_time_cnt INTEGER, call_cnt INTEGER, connect_cnt INTEGER)
+TABLE call_connect_total_day(md_id INTEGER, busi_time TEXT, hand_up_type TEXT, hand_up_cnt INTEGER)
+TABLE area_items_total_day(md_id INTEGER, area_name TEXT, busi_time TEXT, total_num INTEGER)
+TABLE accept_src_items_total_day(md_id INTEGER, accept_src_name TEXT, accept_src_cd TEXT, busi_time TEXT, total_num INTEGER)
+TABLE order_type_items_total_day(md_id INTEGER, busi_time TEXT, order_type_name TEXT, order_type_cd TEXT, total_num INTEGER)
+TABLE item_bmh_total_day(md_id INTEGER, busi_time TEXT, reply_total INTEGER, receive_cnt INTEGER, handle_cnt INTEGER, hot_line_handle_cnt INTEGER, reply_on_time_cnt REAL, chan_type INTEGER)
+
+【参考示例】
+【示例1 | score=5.186】
+问题: 请问2024年1月1日人工话务总量是多少单？
+SQL: SELECT SUM(call_cnt) AS 人工话务总量 FROM call_overview_total_day WHERE d
+...（后续 534 字省略）
+【Step 4 | 模型原始输出】
+SELECT SUM(call_cnt) AS 人工话务总量 FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';
+【Step 4 | 清洗后的 SQL】
+SELECT SUM(call_cnt) AS 人工话务总量 FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';
+【Step 5 | 试跑 SQL（自动附加 LIMIT）】
+SELECT SUM(call_cnt) AS 人工话务总量 FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01' LIMIT 3;
+【Step 5 | 试跑结果】OK rows=1, cols=1
+【FINAL 输出】
+问题：请问2024年1月1日人工话务总量是多少单？
+SQL：SELECT SUM(call_cnt) AS 人工话务总量 FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';
+
+============================================================
+【Question #2】请问2024年1月人工话务总量是多少单？
+============================================================
+【Step 1 | few-shot 检索结果】
+- 示例1 | score=5.186 | 问题: 请问2024年1月人工话务总量是多少单？
+- 示例2 | score=0.000 | 问题: 请问2024年1月1日人工话务总量是多少单？
+- 示例3 | score=0.000 | 问题: 请问2024年人工话务总量是多少单？
+- 示例4 | score=0.000 | 问题: 请问2024年1月1日人工接通总量是多少单？
+【Step 1 | few-shot 文本块（注入到提示）】
+【示例1 | score=5.186】
+问题: 请问2024年1月人工话务总量是多少单？
+SQL: SELECT SUM(call_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strftime('%Y-%m', busi_time)='2024-01';
+
+【示例2 | score=0.000】
+问题: 请问2024年1月1日人工话务总量是多少单？
+SQL: SELECT SUM(call_cnt) AS 人工话务总量 FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';
+
+【示例3 | score=0.000】
+问题: 请问2024年人工话务总量是多少单？
+SQL: SELECT SUM(call_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strftime('%Y', busi_time)='2024';
+
+【示例4 | score=0.000】
+问题: 请问2024年1月1日人工接通总量是多少单？
+SQL: SELECT SUM(connect_cnt) FROM call_overview_total_day AS 人工接通总量 WHERE date(busi_time) = '2024-01-01';
+
+【Step 2 | 相关表（按相关度 Top-N）】
+- call_overview_total_day
+- call_connect_total_day
+- area_items_total_day
+- accept_src_items_total_day
+- order_type_items_total_day
+- item_bmh_total_day
+【Step 2 | schema 文本块（注入到提示）】
+TABLE call_overview_total_day(md_id INTEGER, busi_time TEXT, satisfaction_cnt INTEGER, unsatisfaction_cnt INTEGER, reply_on_time_cnt INTEGER, call_cnt INTEGER, connect_cnt INTEGER)
+TABLE call_connect_total_day(md_id INTEGER, busi_time TEXT, hand_up_type TEXT, hand_up_cnt INTEGER)
+TABLE area_items_total_day(md_id INTEGER, area_name TEXT, busi_time TEXT, total_num INTEGER)
+TABLE accept_src_items_total_day(md_id INTEGER, accept_src_name TEXT, accept_src_cd TEXT, busi_time TEXT, total_num INTEGER)
+TABLE order_type_items_total_day(md_id INTEGER, busi_time TEXT, order_type_name TEXT, order_type_cd TEXT, total_num INTEGER)
+TABLE item_bmh_total_day(md_id INTEGER, busi_time TEXT, reply_total INTEGER, receive_cnt INTEGER, handle_cnt INTEGER, hot_line_handle_cnt INTEGER, reply_on_time_cnt REAL, chan_type INTEGER)
+【Step 2 | 先验信息（外键/业务别名）】
+（无外键/别名可用）
+【Step 3 | Prompt 预览】
+你是一个严格的 Text-to-SQL 助手。根据给定的数据库结构与示例，生成可在 SQLite 直接执行的 SQL。
+
+【生成规则】
+1) 仅输出一条完整的 SQLite 查询语句（以分号结尾），不得输出解释或多余文本；
+2) 列名/表名必须来自给定 schema；需要连接时请使用外键提示；
+3) 若题意含聚合/去重/排序/过滤，请在 SQL 中显式体现；
+4) 若题意不要求修改数据，禁止使用写操作（INSERT/UPDATE/DELETE）；
+5) 仅允许一条 SELECT 语句；
+
+【数据库结构（子集）】
+TABLE call_overview_total_day(md_id INTEGER, busi_time TEXT, satisfaction_cnt INTEGER, unsatisfaction_cnt INTEGER, reply_on_time_cnt INTEGER, call_cnt INTEGER, connect_cnt INTEGER)
+TABLE call_connect_total_day(md_id INTEGER, busi_time TEXT, hand_up_type TEXT, hand_up_cnt INTEGER)
+TABLE area_items_total_day(md_id INTEGER, area_name TEXT, busi_time TEXT, total_num INTEGER)
+TABLE accept_src_items_total_day(md_id INTEGER, accept_src_name TEXT, accept_src_cd TEXT, busi_time TEXT, total_num INTEGER)
+TABLE order_type_items_total_day(md_id INTEGER, busi_time TEXT, order_type_name TEXT, order_type_cd TEXT, total_num INTEGER)
+TABLE item_bmh_total_day(md_id INTEGER, busi_time TEXT, reply_total INTEGER, receive_cnt INTEGER, handle_cnt INTEGER, hot_line_handle_cnt INTEGER, reply_on_time_cnt REAL, chan_type INTEGER)
+
+【参考示例】
+【示例1 | score=5.186】
+问题: 请问2024年1月人工话务总量是多少单？
+SQL: SELECT SUM(call_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE str
+...（后续 532 字省略）
+【Step 4 | 模型原始输出】
+SELECT SUM(call_cnt) FROM call_overview_total_day WHERE strftime('%Y-%m', busi_time)='2024-01';
+【Step 4 | 清洗后的 SQL】
+SELECT SUM(call_cnt) FROM call_overview_total_day WHERE strftime('%Y-%m', busi_time)='2024-01';
+【Step 5 | 试跑 SQL（自动附加 LIMIT）】
+SELECT SUM(call_cnt) FROM call_overview_total_day WHERE strftime('%Y-%m', busi_time)='2024-01' LIMIT 3;
+【Step 5 | 试跑结果】OK rows=1, cols=1
+【FINAL 输出】
+问题：请问2024年1月人工话务总量是多少单？
+SQL：SELECT SUM(call_cnt) FROM call_overview_total_day WHERE strftime('%Y-%m', busi_time)='2024-01';
+
+============================================================
+【Question #3】请问2024年人工话务总量是多少单？
+============================================================
+【Step 1 | few-shot 检索结果】
+- 示例1 | score=5.186 | 问题: 请问2024年人工话务总量是多少单？
+- 示例2 | score=0.000 | 问题: 请问2024年1月1日人工话务总量是多少单？
+- 示例3 | score=0.000 | 问题: 请问2024年1月人工话务总量是多少单？
+- 示例4 | score=0.000 | 问题: 请问2024年1月1日人工接通总量是多少单？
+【Step 1 | few-shot 文本块（注入到提示）】
+【示例1 | score=5.186】
+问题: 请问2024年人工话务总量是多少单？
+SQL: SELECT SUM(call_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strftime('%Y', busi_time)='2024';
+
+【示例2 | score=0.000】
+问题: 请问2024年1月1日人工话务总量是多少单？
+SQL: SELECT SUM(call_cnt) AS 人工话务总量 FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';
+
+【示例3 | score=0.000】
+问题: 请问2024年1月人工话务总量是多少单？
+SQL: SELECT SUM(call_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strftime('%Y-%m', busi_time)='2024-01';
+
+【示例4 | score=0.000】
+问题: 请问2024年1月1日人工接通总量是多少单？
+SQL: SELECT SUM(connect_cnt) FROM call_overview_total_day AS 人工接通总量 WHERE date(busi_time) = '2024-01-01';
+
+【Step 2 | 相关表（按相关度 Top-N）】
+- call_overview_total_day
+- call_connect_total_day
+- area_items_total_day
+- accept_src_items_total_day
+- order_type_items_total_day
+- item_bmh_total_day
+【Step 2 | schema 文本块（注入到提示）】
+TABLE call_overview_total_day(md_id INTEGER, busi_time TEXT, satisfaction_cnt INTEGER, unsatisfaction_cnt INTEGER, reply_on_time_cnt INTEGER, call_cnt INTEGER, connect_cnt INTEGER)
+TABLE call_connect_total_day(md_id INTEGER, busi_time TEXT, hand_up_type TEXT, hand_up_cnt INTEGER)
+TABLE area_items_total_day(md_id INTEGER, area_name TEXT, busi_time TEXT, total_num INTEGER)
+TABLE accept_src_items_total_day(md_id INTEGER, accept_src_name TEXT, accept_src_cd TEXT, busi_time TEXT, total_num INTEGER)
+TABLE order_type_items_total_day(md_id INTEGER, busi_time TEXT, order_type_name TEXT, order_type_cd TEXT, total_num INTEGER)
+TABLE item_bmh_total_day(md_id INTEGER, busi_time TEXT, reply_total INTEGER, receive_cnt INTEGER, handle_cnt INTEGER, hot_line_handle_cnt INTEGER, reply_on_time_cnt REAL, chan_type INTEGER)
+【Step 2 | 先验信息（外键/业务别名）】
+（无外键/别名可用）
+【Step 3 | Prompt 预览】
+你是一个严格的 Text-to-SQL 助手。根据给定的数据库结构与示例，生成可在 SQLite 直接执行的 SQL。
+
+【生成规则】
+1) 仅输出一条完整的 SQLite 查询语句（以分号结尾），不得输出解释或多余文本；
+2) 列名/表名必须来自给定 schema；需要连接时请使用外键提示；
+3) 若题意含聚合/去重/排序/过滤，请在 SQL 中显式体现；
+4) 若题意不要求修改数据，禁止使用写操作（INSERT/UPDATE/DELETE）；
+5) 仅允许一条 SELECT 语句；
+
+【数据库结构（子集）】
+TABLE call_overview_total_day(md_id INTEGER, busi_time TEXT, satisfaction_cnt INTEGER, unsatisfaction_cnt INTEGER, reply_on_time_cnt INTEGER, call_cnt INTEGER, connect_cnt INTEGER)
+TABLE call_connect_total_day(md_id INTEGER, busi_time TEXT, hand_up_type TEXT, hand_up_cnt INTEGER)
+TABLE area_items_total_day(md_id INTEGER, area_name TEXT, busi_time TEXT, total_num INTEGER)
+TABLE accept_src_items_total_day(md_id INTEGER, accept_src_name TEXT, accept_src_cd TEXT, busi_time TEXT, total_num INTEGER)
+TABLE order_type_items_total_day(md_id INTEGER, busi_time TEXT, order_type_name TEXT, order_type_cd TEXT, total_num INTEGER)
+TABLE item_bmh_total_day(md_id INTEGER, busi_time TEXT, reply_total INTEGER, receive_cnt INTEGER, handle_cnt INTEGER, hot_line_handle_cnt INTEGER, reply_on_time_cnt REAL, chan_type INTEGER)
+
+【参考示例】
+【示例1 | score=5.186】
+问题: 请问2024年人工话务总量是多少单？
+SQL: SELECT SUM(call_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strft
+...（后续 530 字省略）
+【Step 4 | 模型原始输出】
+SELECT SUM(call_cnt) FROM call_overview_total_day WHERE strftime('%Y', busi_time)='2024';
+【Step 4 | 清洗后的 SQL】
+SELECT SUM(call_cnt) FROM call_overview_total_day WHERE strftime('%Y', busi_time)='2024';
+【Step 5 | 试跑 SQL（自动附加 LIMIT）】
+SELECT SUM(call_cnt) FROM call_overview_total_day WHERE strftime('%Y', busi_time)='2024' LIMIT 3;
+【Step 5 | 试跑结果】OK rows=1, cols=1
+【FINAL 输出】
+问题：请问2024年人工话务总量是多少单？
+SQL：SELECT SUM(call_cnt) FROM call_overview_total_day WHERE strftime('%Y', busi_time)='2024';
+
+============================================================
+【Question #4】请问2024年1月1日人工接通总量是多少单？
+============================================================
+【Step 1 | few-shot 检索结果】
+- 示例1 | score=5.186 | 问题: 请问2024年1月1日人工接通总量是多少单？
+- 示例2 | score=0.000 | 问题: 请问2024年1月1日人工话务总量是多少单？
+- 示例3 | score=0.000 | 问题: 请问2024年1月人工话务总量是多少单？
+- 示例4 | score=0.000 | 问题: 请问2024年人工话务总量是多少单？
+【Step 1 | few-shot 文本块（注入到提示）】
+【示例1 | score=5.186】
+问题: 请问2024年1月1日人工接通总量是多少单？
+SQL: SELECT SUM(connect_cnt) FROM call_overview_total_day AS 人工接通总量 WHERE date(busi_time) = '2024-01-01';
+
+【示例2 | score=0.000】
+问题: 请问2024年1月1日人工话务总量是多少单？
+SQL: SELECT SUM(call_cnt) AS 人工话务总量 FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';
+
+【示例3 | score=0.000】
+问题: 请问2024年1月人工话务总量是多少单？
+SQL: SELECT SUM(call_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strftime('%Y-%m', busi_time)='2024-01';
+
+【示例4 | score=0.000】
+问题: 请问2024年人工话务总量是多少单？
+SQL: SELECT SUM(call_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strftime('%Y', busi_time)='2024';
+
+【Step 2 | 相关表（按相关度 Top-N）】
+- call_overview_total_day
+- call_connect_total_day
+- area_items_total_day
+- accept_src_items_total_day
+- order_type_items_total_day
+- item_bmh_total_day
+【Step 2 | schema 文本块（注入到提示）】
+TABLE call_overview_total_day(md_id INTEGER, busi_time TEXT, satisfaction_cnt INTEGER, unsatisfaction_cnt INTEGER, reply_on_time_cnt INTEGER, call_cnt INTEGER, connect_cnt INTEGER)
+TABLE call_connect_total_day(md_id INTEGER, busi_time TEXT, hand_up_type TEXT, hand_up_cnt INTEGER)
+TABLE area_items_total_day(md_id INTEGER, area_name TEXT, busi_time TEXT, total_num INTEGER)
+TABLE accept_src_items_total_day(md_id INTEGER, accept_src_name TEXT, accept_src_cd TEXT, busi_time TEXT, total_num INTEGER)
+TABLE order_type_items_total_day(md_id INTEGER, busi_time TEXT, order_type_name TEXT, order_type_cd TEXT, total_num INTEGER)
+TABLE item_bmh_total_day(md_id INTEGER, busi_time TEXT, reply_total INTEGER, receive_cnt INTEGER, handle_cnt INTEGER, hot_line_handle_cnt INTEGER, reply_on_time_cnt REAL, chan_type INTEGER)
+【Step 2 | 先验信息（外键/业务别名）】
+（无外键/别名可用）
+【Step 3 | Prompt 预览】
+你是一个严格的 Text-to-SQL 助手。根据给定的数据库结构与示例，生成可在 SQLite 直接执行的 SQL。
+
+【生成规则】
+1) 仅输出一条完整的 SQLite 查询语句（以分号结尾），不得输出解释或多余文本；
+2) 列名/表名必须来自给定 schema；需要连接时请使用外键提示；
+3) 若题意含聚合/去重/排序/过滤，请在 SQL 中显式体现；
+4) 若题意不要求修改数据，禁止使用写操作（INSERT/UPDATE/DELETE）；
+5) 仅允许一条 SELECT 语句；
+
+【数据库结构（子集）】
+TABLE call_overview_total_day(md_id INTEGER, busi_time TEXT, satisfaction_cnt INTEGER, unsatisfaction_cnt INTEGER, reply_on_time_cnt INTEGER, call_cnt INTEGER, connect_cnt INTEGER)
+TABLE call_connect_total_day(md_id INTEGER, busi_time TEXT, hand_up_type TEXT, hand_up_cnt INTEGER)
+TABLE area_items_total_day(md_id INTEGER, area_name TEXT, busi_time TEXT, total_num INTEGER)
+TABLE accept_src_items_total_day(md_id INTEGER, accept_src_name TEXT, accept_src_cd TEXT, busi_time TEXT, total_num INTEGER)
+TABLE order_type_items_total_day(md_id INTEGER, busi_time TEXT, order_type_name TEXT, order_type_cd TEXT, total_num INTEGER)
+TABLE item_bmh_total_day(md_id INTEGER, busi_time TEXT, reply_total INTEGER, receive_cnt INTEGER, handle_cnt INTEGER, hot_line_handle_cnt INTEGER, reply_on_time_cnt REAL, chan_type INTEGER)
+
+【参考示例】
+【示例1 | score=5.186】
+问题: 请问2024年1月1日人工接通总量是多少单？
+SQL: SELECT SUM(connect_cnt) FROM call_overview_total_day AS 人工接通总量 WHER
+...（后续 534 字省略）
+【Step 4 | 模型原始输出】
+SELECT SUM(connect_cnt) FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';
+【Step 4 | 清洗后的 SQL】
+SELECT SUM(connect_cnt) FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';
+【Step 5 | 试跑 SQL（自动附加 LIMIT）】
+SELECT SUM(connect_cnt) FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01' LIMIT 3;
+【Step 5 | 试跑结果】OK rows=1, cols=1
+【FINAL 输出】
+问题：请问2024年1月1日人工接通总量是多少单？
+SQL：SELECT SUM(connect_cnt) FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';
+
+============================================================
+【Question #5】请问2024年1月人工接通总量是多少单？
+============================================================
+【Step 1 | few-shot 检索结果】
+- 示例1 | score=5.186 | 问题: 请问2024年1月人工接通总量是多少单？
+- 示例2 | score=0.000 | 问题: 请问2024年1月1日人工话务总量是多少单？
+- 示例3 | score=0.000 | 问题: 请问2024年1月人工话务总量是多少单？
+- 示例4 | score=0.000 | 问题: 请问2024年人工话务总量是多少单？
+【Step 1 | few-shot 文本块（注入到提示）】
+【示例1 | score=5.186】
+问题: 请问2024年1月人工接通总量是多少单？
+SQL: SELECT SUM(connect_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strftime('%Y-%m', busi_time)='2024-01';
+
+【示例2 | score=0.000】
+问题: 请问2024年1月1日人工话务总量是多少单？
+SQL: SELECT SUM(call_cnt) AS 人工话务总量 FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';
+
+【示例3 | score=0.000】
+问题: 请问2024年1月人工话务总量是多少单？
+SQL: SELECT SUM(call_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strftime('%Y-%m', busi_time)='2024-01';
+
+【示例4 | score=0.000】
+问题: 请问2024年人工话务总量是多少单？
+SQL: SELECT SUM(call_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strftime('%Y', busi_time)='2024';
+
+【Step 2 | 相关表（按相关度 Top-N）】
+- call_overview_total_day
+- call_connect_total_day
+- area_items_total_day
+- accept_src_items_total_day
+- order_type_items_total_day
+- item_bmh_total_day
+【Step 2 | schema 文本块（注入到提示）】
+TABLE call_overview_total_day(md_id INTEGER, busi_time TEXT, satisfaction_cnt INTEGER, unsatisfaction_cnt INTEGER, reply_on_time_cnt INTEGER, call_cnt INTEGER, connect_cnt INTEGER)
+TABLE call_connect_total_day(md_id INTEGER, busi_time TEXT, hand_up_type TEXT, hand_up_cnt INTEGER)
+TABLE area_items_total_day(md_id INTEGER, area_name TEXT, busi_time TEXT, total_num INTEGER)
+TABLE accept_src_items_total_day(md_id INTEGER, accept_src_name TEXT, accept_src_cd TEXT, busi_time TEXT, total_num INTEGER)
+TABLE order_type_items_total_day(md_id INTEGER, busi_time TEXT, order_type_name TEXT, order_type_cd TEXT, total_num INTEGER)
+TABLE item_bmh_total_day(md_id INTEGER, busi_time TEXT, reply_total INTEGER, receive_cnt INTEGER, handle_cnt INTEGER, hot_line_handle_cnt INTEGER, reply_on_time_cnt REAL, chan_type INTEGER)
+【Step 2 | 先验信息（外键/业务别名）】
+（无外键/别名可用）
+【Step 3 | Prompt 预览】
+你是一个严格的 Text-to-SQL 助手。根据给定的数据库结构与示例，生成可在 SQLite 直接执行的 SQL。
+
+【生成规则】
+1) 仅输出一条完整的 SQLite 查询语句（以分号结尾），不得输出解释或多余文本；
+2) 列名/表名必须来自给定 schema；需要连接时请使用外键提示；
+3) 若题意含聚合/去重/排序/过滤，请在 SQL 中显式体现；
+4) 若题意不要求修改数据，禁止使用写操作（INSERT/UPDATE/DELETE）；
+5) 仅允许一条 SELECT 语句；
+
+【数据库结构（子集）】
+TABLE call_overview_total_day(md_id INTEGER, busi_time TEXT, satisfaction_cnt INTEGER, unsatisfaction_cnt INTEGER, reply_on_time_cnt INTEGER, call_cnt INTEGER, connect_cnt INTEGER)
+TABLE call_connect_total_day(md_id INTEGER, busi_time TEXT, hand_up_type TEXT, hand_up_cnt INTEGER)
+TABLE area_items_total_day(md_id INTEGER, area_name TEXT, busi_time TEXT, total_num INTEGER)
+TABLE accept_src_items_total_day(md_id INTEGER, accept_src_name TEXT, accept_src_cd TEXT, busi_time TEXT, total_num INTEGER)
+TABLE order_type_items_total_day(md_id INTEGER, busi_time TEXT, order_type_name TEXT, order_type_cd TEXT, total_num INTEGER)
+TABLE item_bmh_total_day(md_id INTEGER, busi_time TEXT, reply_total INTEGER, receive_cnt INTEGER, handle_cnt INTEGER, hot_line_handle_cnt INTEGER, reply_on_time_cnt REAL, chan_type INTEGER)
+
+【参考示例】
+【示例1 | score=5.186】
+问题: 请问2024年1月人工接通总量是多少单？
+SQL: SELECT SUM(connect_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE 
+...（后续 538 字省略）
+【Step 4 | 模型原始输出】
+SELECT SUM(connect_cnt) FROM call_overview_total_day WHERE strftime('%Y-%m', busi_time)='2024-01';
+【Step 4 | 清洗后的 SQL】
+SELECT SUM(connect_cnt) FROM call_overview_total_day WHERE strftime('%Y-%m', busi_time)='2024-01';
+【Step 5 | 试跑 SQL（自动附加 LIMIT）】
+SELECT SUM(connect_cnt) FROM call_overview_total_day WHERE strftime('%Y-%m', busi_time)='2024-01' LIMIT 3;
+【Step 5 | 试跑结果】OK rows=1, cols=1
+【FINAL 输出】
+问题：请问2024年1月人工接通总量是多少单？
+SQL：SELECT SUM(connect_cnt) FROM call_overview_total_day WHERE strftime('%Y-%m', busi_time)='2024-01';
+
+============================================================
+【Question #6】请问2024年人工接通总量是多少单？
+============================================================
+【Step 1 | few-shot 检索结果】
+- 示例1 | score=5.186 | 问题: 请问2024年人工接通总量是多少单？
+- 示例2 | score=0.000 | 问题: 请问2024年1月1日人工话务总量是多少单？
+- 示例3 | score=0.000 | 问题: 请问2024年1月人工话务总量是多少单？
+- 示例4 | score=0.000 | 问题: 请问2024年人工话务总量是多少单？
+【Step 1 | few-shot 文本块（注入到提示）】
+【示例1 | score=5.186】
+问题: 请问2024年人工接通总量是多少单？
+SQL: SELECT SUM(connect_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strftime('%Y', busi_time)='2024';
+
+【示例2 | score=0.000】
+问题: 请问2024年1月1日人工话务总量是多少单？
+SQL: SELECT SUM(call_cnt) AS 人工话务总量 FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';
+
+【示例3 | score=0.000】
+问题: 请问2024年1月人工话务总量是多少单？
+SQL: SELECT SUM(call_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strftime('%Y-%m', busi_time)='2024-01';
+
+【示例4 | score=0.000】
+问题: 请问2024年人工话务总量是多少单？
+SQL: SELECT SUM(call_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strftime('%Y', busi_time)='2024';
+
+【Step 2 | 相关表（按相关度 Top-N）】
+- call_overview_total_day
+- call_connect_total_day
+- area_items_total_day
+- accept_src_items_total_day
+- order_type_items_total_day
+- item_bmh_total_day
+【Step 2 | schema 文本块（注入到提示）】
+TABLE call_overview_total_day(md_id INTEGER, busi_time TEXT, satisfaction_cnt INTEGER, unsatisfaction_cnt INTEGER, reply_on_time_cnt INTEGER, call_cnt INTEGER, connect_cnt INTEGER)
+TABLE call_connect_total_day(md_id INTEGER, busi_time TEXT, hand_up_type TEXT, hand_up_cnt INTEGER)
+TABLE area_items_total_day(md_id INTEGER, area_name TEXT, busi_time TEXT, total_num INTEGER)
+TABLE accept_src_items_total_day(md_id INTEGER, accept_src_name TEXT, accept_src_cd TEXT, busi_time TEXT, total_num INTEGER)
+TABLE order_type_items_total_day(md_id INTEGER, busi_time TEXT, order_type_name TEXT, order_type_cd TEXT, total_num INTEGER)
+TABLE item_bmh_total_day(md_id INTEGER, busi_time TEXT, reply_total INTEGER, receive_cnt INTEGER, handle_cnt INTEGER, hot_line_handle_cnt INTEGER, reply_on_time_cnt REAL, chan_type INTEGER)
+【Step 2 | 先验信息（外键/业务别名）】
+（无外键/别名可用）
+【Step 3 | Prompt 预览】
+你是一个严格的 Text-to-SQL 助手。根据给定的数据库结构与示例，生成可在 SQLite 直接执行的 SQL。
+
+【生成规则】
+1) 仅输出一条完整的 SQLite 查询语句（以分号结尾），不得输出解释或多余文本；
+2) 列名/表名必须来自给定 schema；需要连接时请使用外键提示；
+3) 若题意含聚合/去重/排序/过滤，请在 SQL 中显式体现；
+4) 若题意不要求修改数据，禁止使用写操作（INSERT/UPDATE/DELETE）；
+5) 仅允许一条 SELECT 语句；
+
+【数据库结构（子集）】
+TABLE call_overview_total_day(md_id INTEGER, busi_time TEXT, satisfaction_cnt INTEGER, unsatisfaction_cnt INTEGER, reply_on_time_cnt INTEGER, call_cnt INTEGER, connect_cnt INTEGER)
+TABLE call_connect_total_day(md_id INTEGER, busi_time TEXT, hand_up_type TEXT, hand_up_cnt INTEGER)
+TABLE area_items_total_day(md_id INTEGER, area_name TEXT, busi_time TEXT, total_num INTEGER)
+TABLE accept_src_items_total_day(md_id INTEGER, accept_src_name TEXT, accept_src_cd TEXT, busi_time TEXT, total_num INTEGER)
+TABLE order_type_items_total_day(md_id INTEGER, busi_time TEXT, order_type_name TEXT, order_type_cd TEXT, total_num INTEGER)
+TABLE item_bmh_total_day(md_id INTEGER, busi_time TEXT, reply_total INTEGER, receive_cnt INTEGER, handle_cnt INTEGER, hot_line_handle_cnt INTEGER, reply_on_time_cnt REAL, chan_type INTEGER)
+
+【参考示例】
+【示例1 | score=5.186】
+问题: 请问2024年人工接通总量是多少单？
+SQL: SELECT SUM(connect_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE st
+...（后续 528 字省略）
+【Step 4 | 模型原始输出】
+SELECT SUM(connect_cnt) FROM call_overview_total_day WHERE strftime('%Y', busi_time)='2024';
+【Step 4 | 清洗后的 SQL】
+SELECT SUM(connect_cnt) FROM call_overview_total_day WHERE strftime('%Y', busi_time)='2024';
+【Step 5 | 试跑 SQL（自动附加 LIMIT）】
+SELECT SUM(connect_cnt) FROM call_overview_total_day WHERE strftime('%Y', busi_time)='2024' LIMIT 3;
+【Step 5 | 试跑结果】OK rows=1, cols=1
+【FINAL 输出】
+问题：请问2024年人工接通总量是多少单？
+SQL：SELECT SUM(connect_cnt) FROM call_overview_total_day WHERE strftime('%Y', busi_time)='2024';
+
+============================================================
+【Question #7】请问2024年1月1日热线咨询市民满意率是百分之多少？
+============================================================
+【Step 1 | few-shot 检索结果】
+- 示例1 | score=5.186 | 问题: 请问2024年1月1日热线咨询市民满意率是百分之多少？
+- 示例2 | score=0.000 | 问题: 请问2024年1月1日人工话务总量是多少单？
+- 示例3 | score=0.000 | 问题: 请问2024年1月人工话务总量是多少单？
+- 示例4 | score=0.000 | 问题: 请问2024年人工话务总量是多少单？
+【Step 1 | few-shot 文本块（注入到提示）】
+【示例1 | score=5.186】
+问题: 请问2024年1月1日热线咨询市民满意率是百分之多少？
+SQL: SELECT ROUND(1.0 * SUM(satisfaction_cnt) / SUM(call_cnt) * 100, 2) AS 市民满意率百分比 FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';
+
+【示例2 | score=0.000】
+问题: 请问2024年1月1日人工话务总量是多少单？
+SQL: SELECT SUM(call_cnt) AS 人工话务总量 FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';
+
+【示例3 | score=0.000】
+问题: 请问2024年1月人工话务总量是多少单？
+SQL: SELECT SUM(call_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strftime('%Y-%m', busi_time)='2024-01';
+
+【示例4 | score=0.000】
+问题: 请问2024年人工话务总量是多少单？
+SQL: SELECT SUM(call_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strftime('%Y', busi_time)='2024';
+
+【Step 2 | 相关表（按相关度 Top-N）】
+- call_overview_total_day
+- call_connect_total_day
+- area_items_total_day
+- accept_src_items_total_day
+- order_type_items_total_day
+- item_bmh_total_day
+【Step 2 | schema 文本块（注入到提示）】
+TABLE call_overview_total_day(md_id INTEGER, busi_time TEXT, satisfaction_cnt INTEGER, unsatisfaction_cnt INTEGER, reply_on_time_cnt INTEGER, call_cnt INTEGER, connect_cnt INTEGER)
+TABLE call_connect_total_day(md_id INTEGER, busi_time TEXT, hand_up_type TEXT, hand_up_cnt INTEGER)
+TABLE area_items_total_day(md_id INTEGER, area_name TEXT, busi_time TEXT, total_num INTEGER)
+TABLE accept_src_items_total_day(md_id INTEGER, accept_src_name TEXT, accept_src_cd TEXT, busi_time TEXT, total_num INTEGER)
+TABLE order_type_items_total_day(md_id INTEGER, busi_time TEXT, order_type_name TEXT, order_type_cd TEXT, total_num INTEGER)
+TABLE item_bmh_total_day(md_id INTEGER, busi_time TEXT, reply_total INTEGER, receive_cnt INTEGER, handle_cnt INTEGER, hot_line_handle_cnt INTEGER, reply_on_time_cnt REAL, chan_type INTEGER)
+【Step 2 | 先验信息（外键/业务别名）】
+（无外键/别名可用）
+【Step 3 | Prompt 预览】
+你是一个严格的 Text-to-SQL 助手。根据给定的数据库结构与示例，生成可在 SQLite 直接执行的 SQL。
+
+【生成规则】
+1) 仅输出一条完整的 SQLite 查询语句（以分号结尾），不得输出解释或多余文本；
+2) 列名/表名必须来自给定 schema；需要连接时请使用外键提示；
+3) 若题意含聚合/去重/排序/过滤，请在 SQL 中显式体现；
+4) 若题意不要求修改数据，禁止使用写操作（INSERT/UPDATE/DELETE）；
+5) 仅允许一条 SELECT 语句；
+
+【数据库结构（子集）】
+TABLE call_overview_total_day(md_id INTEGER, busi_time TEXT, satisfaction_cnt INTEGER, unsatisfaction_cnt INTEGER, reply_on_time_cnt INTEGER, call_cnt INTEGER, connect_cnt INTEGER)
+TABLE call_connect_total_day(md_id INTEGER, busi_time TEXT, hand_up_type TEXT, hand_up_cnt INTEGER)
+TABLE area_items_total_day(md_id INTEGER, area_name TEXT, busi_time TEXT, total_num INTEGER)
+TABLE accept_src_items_total_day(md_id INTEGER, accept_src_name TEXT, accept_src_cd TEXT, busi_time TEXT, total_num INTEGER)
+TABLE order_type_items_total_day(md_id INTEGER, busi_time TEXT, order_type_name TEXT, order_type_cd TEXT, total_num INTEGER)
+TABLE item_bmh_total_day(md_id INTEGER, busi_time TEXT, reply_total INTEGER, receive_cnt INTEGER, handle_cnt INTEGER, hot_line_handle_cnt INTEGER, reply_on_time_cnt REAL, chan_type INTEGER)
+
+【参考示例】
+【示例1 | score=5.186】
+问题: 请问2024年1月1日热线咨询市民满意率是百分之多少？
+SQL: SELECT ROUND(1.0 * SUM(satisfaction_cnt) / SUM(call_cnt) * 100
+...（后续 589 字省略）
+【Step 4 | 模型原始输出】
+SELECT ROUND(1.0 * SUM(satisfaction_cnt) / SUM(call_cnt) * 100, 2) AS 市民满意率百分比 FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';
+【Step 4 | 清洗后的 SQL】
+SELECT ROUND(1.0 * SUM(satisfaction_cnt) / SUM(call_cnt) * 100, 2) AS 市民满意率百分比 FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';
+【Step 5 | 试跑 SQL（自动附加 LIMIT）】
+SELECT ROUND(1.0 * SUM(satisfaction_cnt) / SUM(call_cnt) * 100, 2) AS 市民满意率百分比 FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01' LIMIT 3;
+【Step 5 | 试跑结果】OK rows=1, cols=1
+【FINAL 输出】
+问题：请问2024年1月1日热线咨询市民满意率是百分之多少？
+SQL：SELECT ROUND(1.0 * SUM(satisfaction_cnt) / SUM(call_cnt) * 100, 2) AS 市民满意率百分比 FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';
+
+============================================================
+【Question #8】请问2024年1月热线咨询市民满意率是百分之多少？
+============================================================
+【Step 1 | few-shot 检索结果】
+- 示例1 | score=5.186 | 问题: 请问2024年1月热线咨询市民满意率是百分之多少？
+- 示例2 | score=0.000 | 问题: 请问2024年1月1日人工话务总量是多少单？
+- 示例3 | score=0.000 | 问题: 请问2024年1月人工话务总量是多少单？
+- 示例4 | score=0.000 | 问题: 请问2024年人工话务总量是多少单？
+【Step 1 | few-shot 文本块（注入到提示）】
+【示例1 | score=5.186】
+问题: 请问2024年1月热线咨询市民满意率是百分之多少？
+SQL: SELECT ROUND(1.0 * SUM(satisfaction_cnt) / SUM(call_cnt) * 100, 2) AS 市民满意率百分比 FROM call_overview_total_day WHERE strftime('%Y-%m', busi_time)='2024-01';
+
+【示例2 | score=0.000】
+问题: 请问2024年1月1日人工话务总量是多少单？
+SQL: SELECT SUM(call_cnt) AS 人工话务总量 FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';
+
+【示例3 | score=0.000】
+问题: 请问2024年1月人工话务总量是多少单？
+SQL: SELECT SUM(call_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strftime('%Y-%m', busi_time)='2024-01';
+
+【示例4 | score=0.000】
+问题: 请问2024年人工话务总量是多少单？
+SQL: SELECT SUM(call_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strftime('%Y', busi_time)='2024';
+
+【Step 2 | 相关表（按相关度 Top-N）】
+- call_overview_total_day
+- call_connect_total_day
+- area_items_total_day
+- accept_src_items_total_day
+- order_type_items_total_day
+- item_bmh_total_day
+【Step 2 | schema 文本块（注入到提示）】
+TABLE call_overview_total_day(md_id INTEGER, busi_time TEXT, satisfaction_cnt INTEGER, unsatisfaction_cnt INTEGER, reply_on_time_cnt INTEGER, call_cnt INTEGER, connect_cnt INTEGER)
+TABLE call_connect_total_day(md_id INTEGER, busi_time TEXT, hand_up_type TEXT, hand_up_cnt INTEGER)
+TABLE area_items_total_day(md_id INTEGER, area_name TEXT, busi_time TEXT, total_num INTEGER)
+TABLE accept_src_items_total_day(md_id INTEGER, accept_src_name TEXT, accept_src_cd TEXT, busi_time TEXT, total_num INTEGER)
+TABLE order_type_items_total_day(md_id INTEGER, busi_time TEXT, order_type_name TEXT, order_type_cd TEXT, total_num INTEGER)
+TABLE item_bmh_total_day(md_id INTEGER, busi_time TEXT, reply_total INTEGER, receive_cnt INTEGER, handle_cnt INTEGER, hot_line_handle_cnt INTEGER, reply_on_time_cnt REAL, chan_type INTEGER)
+【Step 2 | 先验信息（外键/业务别名）】
+（无外键/别名可用）
+【Step 3 | Prompt 预览】
+你是一个严格的 Text-to-SQL 助手。根据给定的数据库结构与示例，生成可在 SQLite 直接执行的 SQL。
+
+【生成规则】
+1) 仅输出一条完整的 SQLite 查询语句（以分号结尾），不得输出解释或多余文本；
+2) 列名/表名必须来自给定 schema；需要连接时请使用外键提示；
+3) 若题意含聚合/去重/排序/过滤，请在 SQL 中显式体现；
+4) 若题意不要求修改数据，禁止使用写操作（INSERT/UPDATE/DELETE）；
+5) 仅允许一条 SELECT 语句；
+
+【数据库结构（子集）】
+TABLE call_overview_total_day(md_id INTEGER, busi_time TEXT, satisfaction_cnt INTEGER, unsatisfaction_cnt INTEGER, reply_on_time_cnt INTEGER, call_cnt INTEGER, connect_cnt INTEGER)
+TABLE call_connect_total_day(md_id INTEGER, busi_time TEXT, hand_up_type TEXT, hand_up_cnt INTEGER)
+TABLE area_items_total_day(md_id INTEGER, area_name TEXT, busi_time TEXT, total_num INTEGER)
+TABLE accept_src_items_total_day(md_id INTEGER, accept_src_name TEXT, accept_src_cd TEXT, busi_time TEXT, total_num INTEGER)
+TABLE order_type_items_total_day(md_id INTEGER, busi_time TEXT, order_type_name TEXT, order_type_cd TEXT, total_num INTEGER)
+TABLE item_bmh_total_day(md_id INTEGER, busi_time TEXT, reply_total INTEGER, receive_cnt INTEGER, handle_cnt INTEGER, hot_line_handle_cnt INTEGER, reply_on_time_cnt REAL, chan_type INTEGER)
+
+【参考示例】
+【示例1 | score=5.186】
+问题: 请问2024年1月热线咨询市民满意率是百分之多少？
+SQL: SELECT ROUND(1.0 * SUM(satisfaction_cnt) / SUM(call_cnt) * 100, 
+...（后续 593 字省略）
+【Step 4 | 模型原始输出】
+SELECT ROUND(1.0 * SUM(satisfaction_cnt) / SUM(call_cnt) * 100, 2) AS 市民满意率百分比 FROM call_overview_total_day WHERE strftime('%Y-%m', busi_time)='2024-01';
+【Step 4 | 清洗后的 SQL】
+SELECT ROUND(1.0 * SUM(satisfaction_cnt) / SUM(call_cnt) * 100, 2) AS 市民满意率百分比 FROM call_overview_total_day WHERE strftime('%Y-%m', busi_time)='2024-01';
+【Step 5 | 试跑 SQL（自动附加 LIMIT）】
+SELECT ROUND(1.0 * SUM(satisfaction_cnt) / SUM(call_cnt) * 100, 2) AS 市民满意率百分比 FROM call_overview_total_day WHERE strftime('%Y-%m', busi_time)='2024-01' LIMIT 3;
+【Step 5 | 试跑结果】OK rows=1, cols=1
+【FINAL 输出】
+问题：请问2024年1月热线咨询市民满意率是百分之多少？
+SQL：SELECT ROUND(1.0 * SUM(satisfaction_cnt) / SUM(call_cnt) * 100, 2) AS 市民满意率百分比 FROM call_overview_total_day WHERE strftime('%Y-%m', busi_time)='2024-01';
+
+============================================================
+【Question #9】请问2024年热线咨询市民满意率是百分之多少？
+============================================================
+【Step 1 | few-shot 检索结果】
+- 示例1 | score=5.186 | 问题: 请问2024年热线咨询市民满意率是百分之多少？
+- 示例2 | score=0.000 | 问题: 请问2024年1月1日人工话务总量是多少单？
+- 示例3 | score=0.000 | 问题: 请问2024年1月人工话务总量是多少单？
+- 示例4 | score=0.000 | 问题: 请问2024年人工话务总量是多少单？
+【Step 1 | few-shot 文本块（注入到提示）】
+【示例1 | score=5.186】
+问题: 请问2024年热线咨询市民满意率是百分之多少？
+SQL: SELECT ROUND(1.0 * SUM(satisfaction_cnt) / SUM(call_cnt) * 100, 2) AS 市民满意率百分比 FROM call_overview_total_day WHERE strftime('%Y', busi_time)='2024';
+
+【示例2 | score=0.000】
+问题: 请问2024年1月1日人工话务总量是多少单？
+SQL: SELECT SUM(call_cnt) AS 人工话务总量 FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';
+
+【示例3 | score=0.000】
+问题: 请问2024年1月人工话务总量是多少单？
+SQL: SELECT SUM(call_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strftime('%Y-%m', busi_time)='2024-01';
+
+【示例4 | score=0.000】
+问题: 请问2024年人工话务总量是多少单？
+SQL: SELECT SUM(call_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strftime('%Y', busi_time)='2024';
+
+【Step 2 | 相关表（按相关度 Top-N）】
+- call_overview_total_day
+- call_connect_total_day
+- area_items_total_day
+- accept_src_items_total_day
+- order_type_items_total_day
+- item_bmh_total_day
+【Step 2 | schema 文本块（注入到提示）】
+TABLE call_overview_total_day(md_id INTEGER, busi_time TEXT, satisfaction_cnt INTEGER, unsatisfaction_cnt INTEGER, reply_on_time_cnt INTEGER, call_cnt INTEGER, connect_cnt INTEGER)
+TABLE call_connect_total_day(md_id INTEGER, busi_time TEXT, hand_up_type TEXT, hand_up_cnt INTEGER)
+TABLE area_items_total_day(md_id INTEGER, area_name TEXT, busi_time TEXT, total_num INTEGER)
+TABLE accept_src_items_total_day(md_id INTEGER, accept_src_name TEXT, accept_src_cd TEXT, busi_time TEXT, total_num INTEGER)
+TABLE order_type_items_total_day(md_id INTEGER, busi_time TEXT, order_type_name TEXT, order_type_cd TEXT, total_num INTEGER)
+TABLE item_bmh_total_day(md_id INTEGER, busi_time TEXT, reply_total INTEGER, receive_cnt INTEGER, handle_cnt INTEGER, hot_line_handle_cnt INTEGER, reply_on_time_cnt REAL, chan_type INTEGER)
+【Step 2 | 先验信息（外键/业务别名）】
+（无外键/别名可用）
+【Step 3 | Prompt 预览】
+你是一个严格的 Text-to-SQL 助手。根据给定的数据库结构与示例，生成可在 SQLite 直接执行的 SQL。
+
+【生成规则】
+1) 仅输出一条完整的 SQLite 查询语句（以分号结尾），不得输出解释或多余文本；
+2) 列名/表名必须来自给定 schema；需要连接时请使用外键提示；
+3) 若题意含聚合/去重/排序/过滤，请在 SQL 中显式体现；
+4) 若题意不要求修改数据，禁止使用写操作（INSERT/UPDATE/DELETE）；
+5) 仅允许一条 SELECT 语句；
+
+【数据库结构（子集）】
+TABLE call_overview_total_day(md_id INTEGER, busi_time TEXT, satisfaction_cnt INTEGER, unsatisfaction_cnt INTEGER, reply_on_time_cnt INTEGER, call_cnt INTEGER, connect_cnt INTEGER)
+TABLE call_connect_total_day(md_id INTEGER, busi_time TEXT, hand_up_type TEXT, hand_up_cnt INTEGER)
+TABLE area_items_total_day(md_id INTEGER, area_name TEXT, busi_time TEXT, total_num INTEGER)
+TABLE accept_src_items_total_day(md_id INTEGER, accept_src_name TEXT, accept_src_cd TEXT, busi_time TEXT, total_num INTEGER)
+TABLE order_type_items_total_day(md_id INTEGER, busi_time TEXT, order_type_name TEXT, order_type_cd TEXT, total_num INTEGER)
+TABLE item_bmh_total_day(md_id INTEGER, busi_time TEXT, reply_total INTEGER, receive_cnt INTEGER, handle_cnt INTEGER, hot_line_handle_cnt INTEGER, reply_on_time_cnt REAL, chan_type INTEGER)
+
+【参考示例】
+【示例1 | score=5.186】
+问题: 请问2024年热线咨询市民满意率是百分之多少？
+SQL: SELECT ROUND(1.0 * SUM(satisfaction_cnt) / SUM(call_cnt) * 100, 2)
+...（后续 583 字省略）
+【Step 4 | 模型原始输出】
+SELECT ROUND(1.0 * SUM(satisfaction_cnt) / SUM(call_cnt) * 100, 2) AS 市民满意率百分比 FROM call_overview_total_day WHERE strftime('%Y', busi_time)='2024';
+【Step 4 | 清洗后的 SQL】
+SELECT ROUND(1.0 * SUM(satisfaction_cnt) / SUM(call_cnt) * 100, 2) AS 市民满意率百分比 FROM call_overview_total_day WHERE strftime('%Y', busi_time)='2024';
+【Step 5 | 试跑 SQL（自动附加 LIMIT）】
+SELECT ROUND(1.0 * SUM(satisfaction_cnt) / SUM(call_cnt) * 100, 2) AS 市民满意率百分比 FROM call_overview_total_day WHERE strftime('%Y', busi_time)='2024' LIMIT 3;
+【Step 5 | 试跑结果】OK rows=1, cols=1
+【FINAL 输出】
+问题：请问2024年热线咨询市民满意率是百分之多少？
+SQL：SELECT ROUND(1.0 * SUM(satisfaction_cnt) / SUM(call_cnt) * 100, 2) AS 市民满意率百分比 FROM call_overview_total_day WHERE strftime('%Y', busi_time)='2024';
+
+============================================================
+【Question #10】请问2024年1月1日热线咨询即时答复率是百分之多少？
+============================================================
+【Step 1 | few-shot 检索结果】
+- 示例1 | score=5.186 | 问题: 请问2024年1月1日热线咨询即时答复率是百分之多少？
+- 示例2 | score=0.000 | 问题: 请问2024年1月1日人工话务总量是多少单？
+- 示例3 | score=0.000 | 问题: 请问2024年1月人工话务总量是多少单？
+- 示例4 | score=0.000 | 问题: 请问2024年人工话务总量是多少单？
+【Step 1 | few-shot 文本块（注入到提示）】
+【示例1 | score=5.186】
+问题: 请问2024年1月1日热线咨询即时答复率是百分之多少？
+SQL: SELECT ROUND(1.0 * SUM(reply_on_time_cnt) / SUM(call_cnt) * 100, 2) AS 即时答复率百分比 FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';
+
+【示例2 | score=0.000】
+问题: 请问2024年1月1日人工话务总量是多少单？
+SQL: SELECT SUM(call_cnt) AS 人工话务总量 FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';
+
+【示例3 | score=0.000】
+问题: 请问2024年1月人工话务总量是多少单？
+SQL: SELECT SUM(call_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strftime('%Y-%m', busi_time)='2024-01';
+
+【示例4 | score=0.000】
+问题: 请问2024年人工话务总量是多少单？
+SQL: SELECT SUM(call_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strftime('%Y', busi_time)='2024';
+
+【Step 2 | 相关表（按相关度 Top-N）】
+- call_overview_total_day
+- call_connect_total_day
+- area_items_total_day
+- accept_src_items_total_day
+- order_type_items_total_day
+- item_bmh_total_day
+【Step 2 | schema 文本块（注入到提示）】
+TABLE call_overview_total_day(md_id INTEGER, busi_time TEXT, satisfaction_cnt INTEGER, unsatisfaction_cnt INTEGER, reply_on_time_cnt INTEGER, call_cnt INTEGER, connect_cnt INTEGER)
+TABLE call_connect_total_day(md_id INTEGER, busi_time TEXT, hand_up_type TEXT, hand_up_cnt INTEGER)
+TABLE area_items_total_day(md_id INTEGER, area_name TEXT, busi_time TEXT, total_num INTEGER)
+TABLE accept_src_items_total_day(md_id INTEGER, accept_src_name TEXT, accept_src_cd TEXT, busi_time TEXT, total_num INTEGER)
+TABLE order_type_items_total_day(md_id INTEGER, busi_time TEXT, order_type_name TEXT, order_type_cd TEXT, total_num INTEGER)
+TABLE item_bmh_total_day(md_id INTEGER, busi_time TEXT, reply_total INTEGER, receive_cnt INTEGER, handle_cnt INTEGER, hot_line_handle_cnt INTEGER, reply_on_time_cnt REAL, chan_type INTEGER)
+【Step 2 | 先验信息（外键/业务别名）】
+（无外键/别名可用）
+【Step 3 | Prompt 预览】
+你是一个严格的 Text-to-SQL 助手。根据给定的数据库结构与示例，生成可在 SQLite 直接执行的 SQL。
+
+【生成规则】
+1) 仅输出一条完整的 SQLite 查询语句（以分号结尾），不得输出解释或多余文本；
+2) 列名/表名必须来自给定 schema；需要连接时请使用外键提示；
+3) 若题意含聚合/去重/排序/过滤，请在 SQL 中显式体现；
+4) 若题意不要求修改数据，禁止使用写操作（INSERT/UPDATE/DELETE）；
+5) 仅允许一条 SELECT 语句；
+
+【数据库结构（子集）】
+TABLE call_overview_total_day(md_id INTEGER, busi_time TEXT, satisfaction_cnt INTEGER, unsatisfaction_cnt INTEGER, reply_on_time_cnt INTEGER, call_cnt INTEGER, connect_cnt INTEGER)
+TABLE call_connect_total_day(md_id INTEGER, busi_time TEXT, hand_up_type TEXT, hand_up_cnt INTEGER)
+TABLE area_items_total_day(md_id INTEGER, area_name TEXT, busi_time TEXT, total_num INTEGER)
+TABLE accept_src_items_total_day(md_id INTEGER, accept_src_name TEXT, accept_src_cd TEXT, busi_time TEXT, total_num INTEGER)
+TABLE order_type_items_total_day(md_id INTEGER, busi_time TEXT, order_type_name TEXT, order_type_cd TEXT, total_num INTEGER)
+TABLE item_bmh_total_day(md_id INTEGER, busi_time TEXT, reply_total INTEGER, receive_cnt INTEGER, handle_cnt INTEGER, hot_line_handle_cnt INTEGER, reply_on_time_cnt REAL, chan_type INTEGER)
+
+【参考示例】
+【示例1 | score=5.186】
+问题: 请问2024年1月1日热线咨询即时答复率是百分之多少？
+SQL: SELECT ROUND(1.0 * SUM(reply_on_time_cnt) / SUM(call_cnt) * 10
+...（后续 590 字省略）
+【Step 4 | 模型原始输出】
+SELECT ROUND(1.0 * SUM(reply_on_time_cnt) / SUM(call_cnt) * 100, 2) AS 即时答复率百分比 FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';
+【Step 4 | 清洗后的 SQL】
+SELECT ROUND(1.0 * SUM(reply_on_time_cnt) / SUM(call_cnt) * 100, 2) AS 即时答复率百分比 FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';
+【Step 5 | 试跑 SQL（自动附加 LIMIT）】
+SELECT ROUND(1.0 * SUM(reply_on_time_cnt) / SUM(call_cnt) * 100, 2) AS 即时答复率百分比 FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01' LIMIT 3;
+【Step 5 | 试跑结果】OK rows=1, cols=1
+【FINAL 输出】
+问题：请问2024年1月1日热线咨询即时答复率是百分之多少？
+SQL：SELECT ROUND(1.0 * SUM(reply_on_time_cnt) / SUM(call_cnt) * 100, 2) AS 即时答复率百分比 FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';
+
+已写出：F:\ai_compete\nl2sql-baseline\result\results.jsonl
+完整调试日志：F:\ai_compete\nl2sql-baseline\result\debug_log.txt
