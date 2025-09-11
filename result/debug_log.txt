@@ -4,31 +4,27 @@
 [Path] db_sqlite_url = F:\ai_compete\nl2sql-baseline\data\data.db
 =============================
 
-
-============================================================
-【Question #1】请问2024年1月1日人工话务总量是多少单？
-============================================================
 【Step 1 | few-shot 检索结果】
-- 示例1 | score=5.186 | 问题: 请问2024年1月1日人工话务总量是多少单？
-- 示例2 | score=0.000 | 问题: 请问2024年1月人工话务总量是多少单？
-- 示例3 | score=0.000 | 问题: 请问2024年人工话务总量是多少单？
-- 示例4 | score=0.000 | 问题: 请问2024年1月1日人工接通总量是多少单？
+- 示例1 | score=1.000 | 问题: 请问2024年1月1日人工话务总量是多少单？
+- 示例2 | score=0.000 | 问题: 请问2024年1月有多少公卫医疗的办结工单用户作出了评价？
+- 示例3 | score=0.000 | 问题: 请问2024年1月1日有多少公卫医疗的办结工单用户作出了评价？
+- 示例4 | score=0.000 | 问题: 请问2024年公卫医疗专题各区县服务满意率分别是多少？
 【Step 1 | few-shot 文本块（注入到提示）】
-【示例1 | score=5.186】
+【示例1 | score=1.000】
 问题: 请问2024年1月1日人工话务总量是多少单？
 SQL: SELECT SUM(call_cnt) AS 人工话务总量 FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';
 
 【示例2 | score=0.000】
-问题: 请问2024年1月人工话务总量是多少单？
-SQL: SELECT SUM(call_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strftime('%Y-%m', busi_time)='2024-01';
+问题: 请问2024年1月有多少公卫医疗的办结工单用户作出了评价？
+SQL: SELECT SUM(assess_cnt) AS 公卫医疗工单评价数 FROM sub_assess_total_day WHERE strftime('%Y-%m', busi_time)='2024-01' AND sub_name='公卫医疗';
 
 【示例3 | score=0.000】
-问题: 请问2024年人工话务总量是多少单？
-SQL: SELECT SUM(call_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strftime('%Y', busi_time)='2024';
+问题: 请问2024年1月1日有多少公卫医疗的办结工单用户作出了评价？
+SQL: SELECT SUM(assess_cnt) AS 公卫医疗工单评价数 FROM sub_assess_total_day WHERE date(busi_time) = '2024-01-01' AND sub_name='公卫医疗';
 
 【示例4 | score=0.000】
-问题: 请问2024年1月1日人工接通总量是多少单？
-SQL: SELECT SUM(connect_cnt) FROM call_overview_total_day AS 人工接通总量 WHERE date(busi_time) = '2024-01-01';
+问题: 请问2024年公卫医疗专题各区县服务满意率分别是多少？
+SQL: SELECT name AS 区县名称,ROUND(SUM(satisfaction_cnt)*100.0/SUM(item_num),2) AS 服务满意率 FROM sub_monitor_total_day WHERE strftime('%Y', busi_time)='2024' AND sub_name='公卫医疗' AND type_name='2' GROUP BY name;
 
 【Step 2 | 相关表（按相关度 Top-N）】
 - call_overview_total_day
@@ -65,10 +61,10 @@ TABLE order_type_items_total_day(md_id INTEGER, busi_time TEXT, order_type_name 
 TABLE item_bmh_total_day(md_id INTEGER, busi_time TEXT, reply_total INTEGER, receive_cnt INTEGER, handle_cnt INTEGER, hot_line_handle_cnt INTEGER, reply_on_time_cnt REAL, chan_type INTEGER)
 
 【参考示例】
-【示例1 | score=5.186】
+【示例1 | score=1.000】
 问题: 请问2024年1月1日人工话务总量是多少单？
 SQL: SELECT SUM(call_cnt) AS 人工话务总量 FROM call_overview_total_day WHERE d
-...（后续 534 字省略）
+...（后续 701 字省略）
 【Step 4 | 模型原始输出】
 SELECT SUM(call_cnt) AS 人工话务总量 FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';
 【Step 4 | 清洗后的 SQL】
@@ -79,31 +75,27 @@ SELECT SUM(call_cnt) AS 人工话务总量 FROM call_overview_total_day WHERE da
 【FINAL 输出】
 问题：请问2024年1月1日人工话务总量是多少单？
 SQL：SELECT SUM(call_cnt) AS 人工话务总量 FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';
-
-============================================================
-【Question #2】请问2024年1月人工话务总量是多少单？
-============================================================
 【Step 1 | few-shot 检索结果】
-- 示例1 | score=5.186 | 问题: 请问2024年1月人工话务总量是多少单？
-- 示例2 | score=0.000 | 问题: 请问2024年1月1日人工话务总量是多少单？
-- 示例3 | score=0.000 | 问题: 请问2024年人工话务总量是多少单？
-- 示例4 | score=0.000 | 问题: 请问2024年1月1日人工接通总量是多少单？
+- 示例1 | score=1.000 | 问题: 请问2024年1月人工话务总量是多少单？
+- 示例2 | score=0.000 | 问题: 请问2024年1月1日有多少公卫医疗的办结工单用户作出了评价？
+- 示例3 | score=0.000 | 问题: 请问2024年公卫医疗专题各区县服务满意率分别是多少？
+- 示例4 | score=0.000 | 问题: 请问2024年1月公卫医疗专题各区县服务满意率分别是多少？
 【Step 1 | few-shot 文本块（注入到提示）】
-【示例1 | score=5.186】
+【示例1 | score=1.000】
 问题: 请问2024年1月人工话务总量是多少单？
 SQL: SELECT SUM(call_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strftime('%Y-%m', busi_time)='2024-01';
 
 【示例2 | score=0.000】
-问题: 请问2024年1月1日人工话务总量是多少单？
-SQL: SELECT SUM(call_cnt) AS 人工话务总量 FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';
+问题: 请问2024年1月1日有多少公卫医疗的办结工单用户作出了评价？
+SQL: SELECT SUM(assess_cnt) AS 公卫医疗工单评价数 FROM sub_assess_total_day WHERE date(busi_time) = '2024-01-01' AND sub_name='公卫医疗';
 
 【示例3 | score=0.000】
-问题: 请问2024年人工话务总量是多少单？
-SQL: SELECT SUM(call_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strftime('%Y', busi_time)='2024';
+问题: 请问2024年公卫医疗专题各区县服务满意率分别是多少？
+SQL: SELECT name AS 区县名称,ROUND(SUM(satisfaction_cnt)*100.0/SUM(item_num),2) AS 服务满意率 FROM sub_monitor_total_day WHERE strftime('%Y', busi_time)='2024' AND sub_name='公卫医疗' AND type_name='2' GROUP BY name;
 
 【示例4 | score=0.000】
-问题: 请问2024年1月1日人工接通总量是多少单？
-SQL: SELECT SUM(connect_cnt) FROM call_overview_total_day AS 人工接通总量 WHERE date(busi_time) = '2024-01-01';
+问题: 请问2024年1月公卫医疗专题各区县服务满意率分别是多少？
+SQL: SELECT name AS 区县名称,ROUND(SUM(satisfaction_cnt)*100.0/SUM(item_num),2) AS 服务满意率 FROM sub_monitor_total_day WHERE strftime('%Y-%m', busi_time)='2024-01' AND sub_name='公卫医疗' AND type_name='2' GROUP BY name;
 
 【Step 2 | 相关表（按相关度 Top-N）】
 - call_overview_total_day
@@ -140,10 +132,10 @@ TABLE order_type_items_total_day(md_id INTEGER, busi_time TEXT, order_type_name 
 TABLE item_bmh_total_day(md_id INTEGER, busi_time TEXT, reply_total INTEGER, receive_cnt INTEGER, handle_cnt INTEGER, hot_line_handle_cnt INTEGER, reply_on_time_cnt REAL, chan_type INTEGER)
 
 【参考示例】
-【示例1 | score=5.186】
+【示例1 | score=1.000】
 问题: 请问2024年1月人工话务总量是多少单？
 SQL: SELECT SUM(call_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE str
-...（后续 532 字省略）
+...（后续 782 字省略）
 【Step 4 | 模型原始输出】
 SELECT SUM(call_cnt) FROM call_overview_total_day WHERE strftime('%Y-%m', busi_time)='2024-01';
 【Step 4 | 清洗后的 SQL】
@@ -154,31 +146,27 @@ SELECT SUM(call_cnt) FROM call_overview_total_day WHERE strftime('%Y-%m', busi_t
 【FINAL 输出】
 问题：请问2024年1月人工话务总量是多少单？
 SQL：SELECT SUM(call_cnt) FROM call_overview_total_day WHERE strftime('%Y-%m', busi_time)='2024-01';
-
-============================================================
-【Question #3】请问2024年人工话务总量是多少单？
-============================================================
 【Step 1 | few-shot 检索结果】
-- 示例1 | score=5.186 | 问题: 请问2024年人工话务总量是多少单？
-- 示例2 | score=0.000 | 问题: 请问2024年1月1日人工话务总量是多少单？
-- 示例3 | score=0.000 | 问题: 请问2024年1月人工话务总量是多少单？
-- 示例4 | score=0.000 | 问题: 请问2024年1月1日人工接通总量是多少单？
+- 示例1 | score=1.000 | 问题: 请问2024年人工话务总量是多少单？
+- 示例2 | score=0.000 | 问题: 请问2024年1月1日有多少公卫医疗的办结工单用户作出了评价？
+- 示例3 | score=0.000 | 问题: 请问2024年公卫医疗专题各区县服务满意率分别是多少？
+- 示例4 | score=0.000 | 问题: 请问2024年1月公卫医疗专题各区县服务满意率分别是多少？
 【Step 1 | few-shot 文本块（注入到提示）】
-【示例1 | score=5.186】
+【示例1 | score=1.000】
 问题: 请问2024年人工话务总量是多少单？
 SQL: SELECT SUM(call_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strftime('%Y', busi_time)='2024';
 
 【示例2 | score=0.000】
-问题: 请问2024年1月1日人工话务总量是多少单？
-SQL: SELECT SUM(call_cnt) AS 人工话务总量 FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';
+问题: 请问2024年1月1日有多少公卫医疗的办结工单用户作出了评价？
+SQL: SELECT SUM(assess_cnt) AS 公卫医疗工单评价数 FROM sub_assess_total_day WHERE date(busi_time) = '2024-01-01' AND sub_name='公卫医疗';
 
 【示例3 | score=0.000】
-问题: 请问2024年1月人工话务总量是多少单？
-SQL: SELECT SUM(call_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strftime('%Y-%m', busi_time)='2024-01';
+问题: 请问2024年公卫医疗专题各区县服务满意率分别是多少？
+SQL: SELECT name AS 区县名称,ROUND(SUM(satisfaction_cnt)*100.0/SUM(item_num),2) AS 服务满意率 FROM sub_monitor_total_day WHERE strftime('%Y', busi_time)='2024' AND sub_name='公卫医疗' AND type_name='2' GROUP BY name;
 
 【示例4 | score=0.000】
-问题: 请问2024年1月1日人工接通总量是多少单？
-SQL: SELECT SUM(connect_cnt) FROM call_overview_total_day AS 人工接通总量 WHERE date(busi_time) = '2024-01-01';
+问题: 请问2024年1月公卫医疗专题各区县服务满意率分别是多少？
+SQL: SELECT name AS 区县名称,ROUND(SUM(satisfaction_cnt)*100.0/SUM(item_num),2) AS 服务满意率 FROM sub_monitor_total_day WHERE strftime('%Y-%m', busi_time)='2024-01' AND sub_name='公卫医疗' AND type_name='2' GROUP BY name;
 
 【Step 2 | 相关表（按相关度 Top-N）】
 - call_overview_total_day
@@ -215,10 +203,10 @@ TABLE order_type_items_total_day(md_id INTEGER, busi_time TEXT, order_type_name 
 TABLE item_bmh_total_day(md_id INTEGER, busi_time TEXT, reply_total INTEGER, receive_cnt INTEGER, handle_cnt INTEGER, hot_line_handle_cnt INTEGER, reply_on_time_cnt REAL, chan_type INTEGER)
 
 【参考示例】
-【示例1 | score=5.186】
+【示例1 | score=1.000】
 问题: 请问2024年人工话务总量是多少单？
 SQL: SELECT SUM(call_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strft
-...（后续 530 字省略）
+...（后续 772 字省略）
 【Step 4 | 模型原始输出】
 SELECT SUM(call_cnt) FROM call_overview_total_day WHERE strftime('%Y', busi_time)='2024';
 【Step 4 | 清洗后的 SQL】
@@ -229,31 +217,27 @@ SELECT SUM(call_cnt) FROM call_overview_total_day WHERE strftime('%Y', busi_time
 【FINAL 输出】
 问题：请问2024年人工话务总量是多少单？
 SQL：SELECT SUM(call_cnt) FROM call_overview_total_day WHERE strftime('%Y', busi_time)='2024';
-
-============================================================
-【Question #4】请问2024年1月1日人工接通总量是多少单？
-============================================================
 【Step 1 | few-shot 检索结果】
-- 示例1 | score=5.186 | 问题: 请问2024年1月1日人工接通总量是多少单？
-- 示例2 | score=0.000 | 问题: 请问2024年1月1日人工话务总量是多少单？
-- 示例3 | score=0.000 | 问题: 请问2024年1月人工话务总量是多少单？
-- 示例4 | score=0.000 | 问题: 请问2024年人工话务总量是多少单？
+- 示例1 | score=1.000 | 问题: 请问2024年1月1日人工接通总量是多少单？
+- 示例2 | score=0.000 | 问题: 请问2024年1月1日有多少公卫医疗的办结工单用户作出了评价？
+- 示例3 | score=0.000 | 问题: 请问2024年公卫医疗专题各区县服务满意率分别是多少？
+- 示例4 | score=0.000 | 问题: 请问2024年1月公卫医疗专题各区县服务满意率分别是多少？
 【Step 1 | few-shot 文本块（注入到提示）】
-【示例1 | score=5.186】
+【示例1 | score=1.000】
 问题: 请问2024年1月1日人工接通总量是多少单？
 SQL: SELECT SUM(connect_cnt) FROM call_overview_total_day AS 人工接通总量 WHERE date(busi_time) = '2024-01-01';
 
 【示例2 | score=0.000】
-问题: 请问2024年1月1日人工话务总量是多少单？
-SQL: SELECT SUM(call_cnt) AS 人工话务总量 FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';
+问题: 请问2024年1月1日有多少公卫医疗的办结工单用户作出了评价？
+SQL: SELECT SUM(assess_cnt) AS 公卫医疗工单评价数 FROM sub_assess_total_day WHERE date(busi_time) = '2024-01-01' AND sub_name='公卫医疗';
 
 【示例3 | score=0.000】
-问题: 请问2024年1月人工话务总量是多少单？
-SQL: SELECT SUM(call_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strftime('%Y-%m', busi_time)='2024-01';
+问题: 请问2024年公卫医疗专题各区县服务满意率分别是多少？
+SQL: SELECT name AS 区县名称,ROUND(SUM(satisfaction_cnt)*100.0/SUM(item_num),2) AS 服务满意率 FROM sub_monitor_total_day WHERE strftime('%Y', busi_time)='2024' AND sub_name='公卫医疗' AND type_name='2' GROUP BY name;
 
 【示例4 | score=0.000】
-问题: 请问2024年人工话务总量是多少单？
-SQL: SELECT SUM(call_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strftime('%Y', busi_time)='2024';
+问题: 请问2024年1月公卫医疗专题各区县服务满意率分别是多少？
+SQL: SELECT name AS 区县名称,ROUND(SUM(satisfaction_cnt)*100.0/SUM(item_num),2) AS 服务满意率 FROM sub_monitor_total_day WHERE strftime('%Y-%m', busi_time)='2024-01' AND sub_name='公卫医疗' AND type_name='2' GROUP BY name;
 
 【Step 2 | 相关表（按相关度 Top-N）】
 - call_overview_total_day
@@ -290,10 +274,10 @@ TABLE order_type_items_total_day(md_id INTEGER, busi_time TEXT, order_type_name 
 TABLE item_bmh_total_day(md_id INTEGER, busi_time TEXT, reply_total INTEGER, receive_cnt INTEGER, handle_cnt INTEGER, hot_line_handle_cnt INTEGER, reply_on_time_cnt REAL, chan_type INTEGER)
 
 【参考示例】
-【示例1 | score=5.186】
+【示例1 | score=1.000】
 问题: 请问2024年1月1日人工接通总量是多少单？
 SQL: SELECT SUM(connect_cnt) FROM call_overview_total_day AS 人工接通总量 WHER
-...（后续 534 字省略）
+...（后续 781 字省略）
 【Step 4 | 模型原始输出】
 SELECT SUM(connect_cnt) FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';
 【Step 4 | 清洗后的 SQL】
@@ -304,31 +288,27 @@ SELECT SUM(connect_cnt) FROM call_overview_total_day WHERE date(busi_time) = '20
 【FINAL 输出】
 问题：请问2024年1月1日人工接通总量是多少单？
 SQL：SELECT SUM(connect_cnt) FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';
-
-============================================================
-【Question #5】请问2024年1月人工接通总量是多少单？
-============================================================
 【Step 1 | few-shot 检索结果】
-- 示例1 | score=5.186 | 问题: 请问2024年1月人工接通总量是多少单？
-- 示例2 | score=0.000 | 问题: 请问2024年1月1日人工话务总量是多少单？
-- 示例3 | score=0.000 | 问题: 请问2024年1月人工话务总量是多少单？
-- 示例4 | score=0.000 | 问题: 请问2024年人工话务总量是多少单？
+- 示例1 | score=1.000 | 问题: 请问2024年1月人工接通总量是多少单？
+- 示例2 | score=0.000 | 问题: 请问2024年1月1日有多少公卫医疗的办结工单用户作出了评价？
+- 示例3 | score=0.000 | 问题: 请问2024年公卫医疗专题各区县服务满意率分别是多少？
+- 示例4 | score=0.000 | 问题: 请问2024年1月公卫医疗专题各区县服务满意率分别是多少？
 【Step 1 | few-shot 文本块（注入到提示）】
-【示例1 | score=5.186】
+【示例1 | score=1.000】
 问题: 请问2024年1月人工接通总量是多少单？
 SQL: SELECT SUM(connect_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strftime('%Y-%m', busi_time)='2024-01';
 
 【示例2 | score=0.000】
-问题: 请问2024年1月1日人工话务总量是多少单？
-SQL: SELECT SUM(call_cnt) AS 人工话务总量 FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';
+问题: 请问2024年1月1日有多少公卫医疗的办结工单用户作出了评价？
+SQL: SELECT SUM(assess_cnt) AS 公卫医疗工单评价数 FROM sub_assess_total_day WHERE date(busi_time) = '2024-01-01' AND sub_name='公卫医疗';
 
 【示例3 | score=0.000】
-问题: 请问2024年1月人工话务总量是多少单？
-SQL: SELECT SUM(call_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strftime('%Y-%m', busi_time)='2024-01';
+问题: 请问2024年公卫医疗专题各区县服务满意率分别是多少？
+SQL: SELECT name AS 区县名称,ROUND(SUM(satisfaction_cnt)*100.0/SUM(item_num),2) AS 服务满意率 FROM sub_monitor_total_day WHERE strftime('%Y', busi_time)='2024' AND sub_name='公卫医疗' AND type_name='2' GROUP BY name;
 
 【示例4 | score=0.000】
-问题: 请问2024年人工话务总量是多少单？
-SQL: SELECT SUM(call_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strftime('%Y', busi_time)='2024';
+问题: 请问2024年1月公卫医疗专题各区县服务满意率分别是多少？
+SQL: SELECT name AS 区县名称,ROUND(SUM(satisfaction_cnt)*100.0/SUM(item_num),2) AS 服务满意率 FROM sub_monitor_total_day WHERE strftime('%Y-%m', busi_time)='2024-01' AND sub_name='公卫医疗' AND type_name='2' GROUP BY name;
 
 【Step 2 | 相关表（按相关度 Top-N）】
 - call_overview_total_day
@@ -365,10 +345,10 @@ TABLE order_type_items_total_day(md_id INTEGER, busi_time TEXT, order_type_name 
 TABLE item_bmh_total_day(md_id INTEGER, busi_time TEXT, reply_total INTEGER, receive_cnt INTEGER, handle_cnt INTEGER, hot_line_handle_cnt INTEGER, reply_on_time_cnt REAL, chan_type INTEGER)
 
 【参考示例】
-【示例1 | score=5.186】
+【示例1 | score=1.000】
 问题: 请问2024年1月人工接通总量是多少单？
 SQL: SELECT SUM(connect_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE 
-...（后续 538 字省略）
+...（后续 785 字省略）
 【Step 4 | 模型原始输出】
 SELECT SUM(connect_cnt) FROM call_overview_total_day WHERE strftime('%Y-%m', busi_time)='2024-01';
 【Step 4 | 清洗后的 SQL】
@@ -379,31 +359,27 @@ SELECT SUM(connect_cnt) FROM call_overview_total_day WHERE strftime('%Y-%m', bus
 【FINAL 输出】
 问题：请问2024年1月人工接通总量是多少单？
 SQL：SELECT SUM(connect_cnt) FROM call_overview_total_day WHERE strftime('%Y-%m', busi_time)='2024-01';
-
-============================================================
-【Question #6】请问2024年人工接通总量是多少单？
-============================================================
 【Step 1 | few-shot 检索结果】
-- 示例1 | score=5.186 | 问题: 请问2024年人工接通总量是多少单？
-- 示例2 | score=0.000 | 问题: 请问2024年1月1日人工话务总量是多少单？
-- 示例3 | score=0.000 | 问题: 请问2024年1月人工话务总量是多少单？
-- 示例4 | score=0.000 | 问题: 请问2024年人工话务总量是多少单？
+- 示例1 | score=1.000 | 问题: 请问2024年人工接通总量是多少单？
+- 示例2 | score=0.000 | 问题: 请问2024年1月1日有多少公卫医疗的办结工单用户作出了评价？
+- 示例3 | score=0.000 | 问题: 请问2024年公卫医疗专题各区县服务满意率分别是多少？
+- 示例4 | score=0.000 | 问题: 请问2024年1月公卫医疗专题各区县服务满意率分别是多少？
 【Step 1 | few-shot 文本块（注入到提示）】
-【示例1 | score=5.186】
+【示例1 | score=1.000】
 问题: 请问2024年人工接通总量是多少单？
 SQL: SELECT SUM(connect_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strftime('%Y', busi_time)='2024';
 
 【示例2 | score=0.000】
-问题: 请问2024年1月1日人工话务总量是多少单？
-SQL: SELECT SUM(call_cnt) AS 人工话务总量 FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';
+问题: 请问2024年1月1日有多少公卫医疗的办结工单用户作出了评价？
+SQL: SELECT SUM(assess_cnt) AS 公卫医疗工单评价数 FROM sub_assess_total_day WHERE date(busi_time) = '2024-01-01' AND sub_name='公卫医疗';
 
 【示例3 | score=0.000】
-问题: 请问2024年1月人工话务总量是多少单？
-SQL: SELECT SUM(call_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strftime('%Y-%m', busi_time)='2024-01';
+问题: 请问2024年公卫医疗专题各区县服务满意率分别是多少？
+SQL: SELECT name AS 区县名称,ROUND(SUM(satisfaction_cnt)*100.0/SUM(item_num),2) AS 服务满意率 FROM sub_monitor_total_day WHERE strftime('%Y', busi_time)='2024' AND sub_name='公卫医疗' AND type_name='2' GROUP BY name;
 
 【示例4 | score=0.000】
-问题: 请问2024年人工话务总量是多少单？
-SQL: SELECT SUM(call_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strftime('%Y', busi_time)='2024';
+问题: 请问2024年1月公卫医疗专题各区县服务满意率分别是多少？
+SQL: SELECT name AS 区县名称,ROUND(SUM(satisfaction_cnt)*100.0/SUM(item_num),2) AS 服务满意率 FROM sub_monitor_total_day WHERE strftime('%Y-%m', busi_time)='2024-01' AND sub_name='公卫医疗' AND type_name='2' GROUP BY name;
 
 【Step 2 | 相关表（按相关度 Top-N）】
 - call_overview_total_day
@@ -440,10 +416,10 @@ TABLE order_type_items_total_day(md_id INTEGER, busi_time TEXT, order_type_name 
 TABLE item_bmh_total_day(md_id INTEGER, busi_time TEXT, reply_total INTEGER, receive_cnt INTEGER, handle_cnt INTEGER, hot_line_handle_cnt INTEGER, reply_on_time_cnt REAL, chan_type INTEGER)
 
 【参考示例】
-【示例1 | score=5.186】
+【示例1 | score=1.000】
 问题: 请问2024年人工接通总量是多少单？
 SQL: SELECT SUM(connect_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE st
-...（后续 528 字省略）
+...（后续 775 字省略）
 【Step 4 | 模型原始输出】
 SELECT SUM(connect_cnt) FROM call_overview_total_day WHERE strftime('%Y', busi_time)='2024';
 【Step 4 | 清洗后的 SQL】
@@ -454,31 +430,27 @@ SELECT SUM(connect_cnt) FROM call_overview_total_day WHERE strftime('%Y', busi_t
 【FINAL 输出】
 问题：请问2024年人工接通总量是多少单？
 SQL：SELECT SUM(connect_cnt) FROM call_overview_total_day WHERE strftime('%Y', busi_time)='2024';
-
-============================================================
-【Question #7】请问2024年1月1日热线咨询市民满意率是百分之多少？
-============================================================
 【Step 1 | few-shot 检索结果】
-- 示例1 | score=5.186 | 问题: 请问2024年1月1日热线咨询市民满意率是百分之多少？
-- 示例2 | score=0.000 | 问题: 请问2024年1月1日人工话务总量是多少单？
-- 示例3 | score=0.000 | 问题: 请问2024年1月人工话务总量是多少单？
-- 示例4 | score=0.000 | 问题: 请问2024年人工话务总量是多少单？
+- 示例1 | score=1.000 | 问题: 请问2024年1月1日热线咨询市民满意率是百分之多少？
+- 示例2 | score=0.000 | 问题: 请问2024年1月1日有多少公卫医疗的办结工单用户作出了评价？
+- 示例3 | score=0.000 | 问题: 请问2024年公卫医疗专题各区县服务满意率分别是多少？
+- 示例4 | score=0.000 | 问题: 请问2024年1月公卫医疗专题各区县服务满意率分别是多少？
 【Step 1 | few-shot 文本块（注入到提示）】
-【示例1 | score=5.186】
+【示例1 | score=1.000】
 问题: 请问2024年1月1日热线咨询市民满意率是百分之多少？
 SQL: SELECT ROUND(1.0 * SUM(satisfaction_cnt) / SUM(call_cnt) * 100, 2) AS 市民满意率百分比 FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';
 
 【示例2 | score=0.000】
-问题: 请问2024年1月1日人工话务总量是多少单？
-SQL: SELECT SUM(call_cnt) AS 人工话务总量 FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';
+问题: 请问2024年1月1日有多少公卫医疗的办结工单用户作出了评价？
+SQL: SELECT SUM(assess_cnt) AS 公卫医疗工单评价数 FROM sub_assess_total_day WHERE date(busi_time) = '2024-01-01' AND sub_name='公卫医疗';
 
 【示例3 | score=0.000】
-问题: 请问2024年1月人工话务总量是多少单？
-SQL: SELECT SUM(call_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strftime('%Y-%m', busi_time)='2024-01';
+问题: 请问2024年公卫医疗专题各区县服务满意率分别是多少？
+SQL: SELECT name AS 区县名称,ROUND(SUM(satisfaction_cnt)*100.0/SUM(item_num),2) AS 服务满意率 FROM sub_monitor_total_day WHERE strftime('%Y', busi_time)='2024' AND sub_name='公卫医疗' AND type_name='2' GROUP BY name;
 
 【示例4 | score=0.000】
-问题: 请问2024年人工话务总量是多少单？
-SQL: SELECT SUM(call_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strftime('%Y', busi_time)='2024';
+问题: 请问2024年1月公卫医疗专题各区县服务满意率分别是多少？
+SQL: SELECT name AS 区县名称,ROUND(SUM(satisfaction_cnt)*100.0/SUM(item_num),2) AS 服务满意率 FROM sub_monitor_total_day WHERE strftime('%Y-%m', busi_time)='2024-01' AND sub_name='公卫医疗' AND type_name='2' GROUP BY name;
 
 【Step 2 | 相关表（按相关度 Top-N）】
 - call_overview_total_day
@@ -515,10 +487,10 @@ TABLE order_type_items_total_day(md_id INTEGER, busi_time TEXT, order_type_name 
 TABLE item_bmh_total_day(md_id INTEGER, busi_time TEXT, reply_total INTEGER, receive_cnt INTEGER, handle_cnt INTEGER, hot_line_handle_cnt INTEGER, reply_on_time_cnt REAL, chan_type INTEGER)
 
 【参考示例】
-【示例1 | score=5.186】
+【示例1 | score=1.000】
 问题: 请问2024年1月1日热线咨询市民满意率是百分之多少？
 SQL: SELECT ROUND(1.0 * SUM(satisfaction_cnt) / SUM(call_cnt) * 100
-...（后续 589 字省略）
+...（后续 836 字省略）
 【Step 4 | 模型原始输出】
 SELECT ROUND(1.0 * SUM(satisfaction_cnt) / SUM(call_cnt) * 100, 2) AS 市民满意率百分比 FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';
 【Step 4 | 清洗后的 SQL】
@@ -529,31 +501,27 @@ SELECT ROUND(1.0 * SUM(satisfaction_cnt) / SUM(call_cnt) * 100, 2) AS 市民满�
 【FINAL 输出】
 问题：请问2024年1月1日热线咨询市民满意率是百分之多少？
 SQL：SELECT ROUND(1.0 * SUM(satisfaction_cnt) / SUM(call_cnt) * 100, 2) AS 市民满意率百分比 FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';
-
-============================================================
-【Question #8】请问2024年1月热线咨询市民满意率是百分之多少？
-============================================================
 【Step 1 | few-shot 检索结果】
-- 示例1 | score=5.186 | 问题: 请问2024年1月热线咨询市民满意率是百分之多少？
-- 示例2 | score=0.000 | 问题: 请问2024年1月1日人工话务总量是多少单？
-- 示例3 | score=0.000 | 问题: 请问2024年1月人工话务总量是多少单？
-- 示例4 | score=0.000 | 问题: 请问2024年人工话务总量是多少单？
+- 示例1 | score=1.000 | 问题: 请问2024年1月热线咨询市民满意率是百分之多少？
+- 示例2 | score=0.000 | 问题: 请问2024年1月1日有多少公卫医疗的办结工单用户作出了评价？
+- 示例3 | score=0.000 | 问题: 请问2024年公卫医疗专题各区县服务满意率分别是多少？
+- 示例4 | score=0.000 | 问题: 请问2024年1月公卫医疗专题各区县服务满意率分别是多少？
 【Step 1 | few-shot 文本块（注入到提示）】
-【示例1 | score=5.186】
+【示例1 | score=1.000】
 问题: 请问2024年1月热线咨询市民满意率是百分之多少？
 SQL: SELECT ROUND(1.0 * SUM(satisfaction_cnt) / SUM(call_cnt) * 100, 2) AS 市民满意率百分比 FROM call_overview_total_day WHERE strftime('%Y-%m', busi_time)='2024-01';
 
 【示例2 | score=0.000】
-问题: 请问2024年1月1日人工话务总量是多少单？
-SQL: SELECT SUM(call_cnt) AS 人工话务总量 FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';
+问题: 请问2024年1月1日有多少公卫医疗的办结工单用户作出了评价？
+SQL: SELECT SUM(assess_cnt) AS 公卫医疗工单评价数 FROM sub_assess_total_day WHERE date(busi_time) = '2024-01-01' AND sub_name='公卫医疗';
 
 【示例3 | score=0.000】
-问题: 请问2024年1月人工话务总量是多少单？
-SQL: SELECT SUM(call_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strftime('%Y-%m', busi_time)='2024-01';
+问题: 请问2024年公卫医疗专题各区县服务满意率分别是多少？
+SQL: SELECT name AS 区县名称,ROUND(SUM(satisfaction_cnt)*100.0/SUM(item_num),2) AS 服务满意率 FROM sub_monitor_total_day WHERE strftime('%Y', busi_time)='2024' AND sub_name='公卫医疗' AND type_name='2' GROUP BY name;
 
 【示例4 | score=0.000】
-问题: 请问2024年人工话务总量是多少单？
-SQL: SELECT SUM(call_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strftime('%Y', busi_time)='2024';
+问题: 请问2024年1月公卫医疗专题各区县服务满意率分别是多少？
+SQL: SELECT name AS 区县名称,ROUND(SUM(satisfaction_cnt)*100.0/SUM(item_num),2) AS 服务满意率 FROM sub_monitor_total_day WHERE strftime('%Y-%m', busi_time)='2024-01' AND sub_name='公卫医疗' AND type_name='2' GROUP BY name;
 
 【Step 2 | 相关表（按相关度 Top-N）】
 - call_overview_total_day
@@ -590,10 +558,10 @@ TABLE order_type_items_total_day(md_id INTEGER, busi_time TEXT, order_type_name 
 TABLE item_bmh_total_day(md_id INTEGER, busi_time TEXT, reply_total INTEGER, receive_cnt INTEGER, handle_cnt INTEGER, hot_line_handle_cnt INTEGER, reply_on_time_cnt REAL, chan_type INTEGER)
 
 【参考示例】
-【示例1 | score=5.186】
+【示例1 | score=1.000】
 问题: 请问2024年1月热线咨询市民满意率是百分之多少？
 SQL: SELECT ROUND(1.0 * SUM(satisfaction_cnt) / SUM(call_cnt) * 100, 
-...（后续 593 字省略）
+...（后续 840 字省略）
 【Step 4 | 模型原始输出】
 SELECT ROUND(1.0 * SUM(satisfaction_cnt) / SUM(call_cnt) * 100, 2) AS 市民满意率百分比 FROM call_overview_total_day WHERE strftime('%Y-%m', busi_time)='2024-01';
 【Step 4 | 清洗后的 SQL】
@@ -604,31 +572,27 @@ SELECT ROUND(1.0 * SUM(satisfaction_cnt) / SUM(call_cnt) * 100, 2) AS 市民满�
 【FINAL 输出】
 问题：请问2024年1月热线咨询市民满意率是百分之多少？
 SQL：SELECT ROUND(1.0 * SUM(satisfaction_cnt) / SUM(call_cnt) * 100, 2) AS 市民满意率百分比 FROM call_overview_total_day WHERE strftime('%Y-%m', busi_time)='2024-01';
-
-============================================================
-【Question #9】请问2024年热线咨询市民满意率是百分之多少？
-============================================================
 【Step 1 | few-shot 检索结果】
-- 示例1 | score=5.186 | 问题: 请问2024年热线咨询市民满意率是百分之多少？
-- 示例2 | score=0.000 | 问题: 请问2024年1月1日人工话务总量是多少单？
-- 示例3 | score=0.000 | 问题: 请问2024年1月人工话务总量是多少单？
-- 示例4 | score=0.000 | 问题: 请问2024年人工话务总量是多少单？
+- 示例1 | score=1.000 | 问题: 请问2024年热线咨询市民满意率是百分之多少？
+- 示例2 | score=0.000 | 问题: 请问2024年1月1日有多少公卫医疗的办结工单用户作出了评价？
+- 示例3 | score=0.000 | 问题: 请问2024年公卫医疗专题各区县服务满意率分别是多少？
+- 示例4 | score=0.000 | 问题: 请问2024年1月公卫医疗专题各区县服务满意率分别是多少？
 【Step 1 | few-shot 文本块（注入到提示）】
-【示例1 | score=5.186】
+【示例1 | score=1.000】
 问题: 请问2024年热线咨询市民满意率是百分之多少？
 SQL: SELECT ROUND(1.0 * SUM(satisfaction_cnt) / SUM(call_cnt) * 100, 2) AS 市民满意率百分比 FROM call_overview_total_day WHERE strftime('%Y', busi_time)='2024';
 
 【示例2 | score=0.000】
-问题: 请问2024年1月1日人工话务总量是多少单？
-SQL: SELECT SUM(call_cnt) AS 人工话务总量 FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';
+问题: 请问2024年1月1日有多少公卫医疗的办结工单用户作出了评价？
+SQL: SELECT SUM(assess_cnt) AS 公卫医疗工单评价数 FROM sub_assess_total_day WHERE date(busi_time) = '2024-01-01' AND sub_name='公卫医疗';
 
 【示例3 | score=0.000】
-问题: 请问2024年1月人工话务总量是多少单？
-SQL: SELECT SUM(call_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strftime('%Y-%m', busi_time)='2024-01';
+问题: 请问2024年公卫医疗专题各区县服务满意率分别是多少？
+SQL: SELECT name AS 区县名称,ROUND(SUM(satisfaction_cnt)*100.0/SUM(item_num),2) AS 服务满意率 FROM sub_monitor_total_day WHERE strftime('%Y', busi_time)='2024' AND sub_name='公卫医疗' AND type_name='2' GROUP BY name;
 
 【示例4 | score=0.000】
-问题: 请问2024年人工话务总量是多少单？
-SQL: SELECT SUM(call_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strftime('%Y', busi_time)='2024';
+问题: 请问2024年1月公卫医疗专题各区县服务满意率分别是多少？
+SQL: SELECT name AS 区县名称,ROUND(SUM(satisfaction_cnt)*100.0/SUM(item_num),2) AS 服务满意率 FROM sub_monitor_total_day WHERE strftime('%Y-%m', busi_time)='2024-01' AND sub_name='公卫医疗' AND type_name='2' GROUP BY name;
 
 【Step 2 | 相关表（按相关度 Top-N）】
 - call_overview_total_day
@@ -665,10 +629,10 @@ TABLE order_type_items_total_day(md_id INTEGER, busi_time TEXT, order_type_name 
 TABLE item_bmh_total_day(md_id INTEGER, busi_time TEXT, reply_total INTEGER, receive_cnt INTEGER, handle_cnt INTEGER, hot_line_handle_cnt INTEGER, reply_on_time_cnt REAL, chan_type INTEGER)
 
 【参考示例】
-【示例1 | score=5.186】
+【示例1 | score=1.000】
 问题: 请问2024年热线咨询市民满意率是百分之多少？
 SQL: SELECT ROUND(1.0 * SUM(satisfaction_cnt) / SUM(call_cnt) * 100, 2)
-...（后续 583 字省略）
+...（后续 830 字省略）
 【Step 4 | 模型原始输出】
 SELECT ROUND(1.0 * SUM(satisfaction_cnt) / SUM(call_cnt) * 100, 2) AS 市民满意率百分比 FROM call_overview_total_day WHERE strftime('%Y', busi_time)='2024';
 【Step 4 | 清洗后的 SQL】
@@ -679,31 +643,27 @@ SELECT ROUND(1.0 * SUM(satisfaction_cnt) / SUM(call_cnt) * 100, 2) AS 市民满�
 【FINAL 输出】
 问题：请问2024年热线咨询市民满意率是百分之多少？
 SQL：SELECT ROUND(1.0 * SUM(satisfaction_cnt) / SUM(call_cnt) * 100, 2) AS 市民满意率百分比 FROM call_overview_total_day WHERE strftime('%Y', busi_time)='2024';
-
-============================================================
-【Question #10】请问2024年1月1日热线咨询即时答复率是百分之多少？
-============================================================
 【Step 1 | few-shot 检索结果】
-- 示例1 | score=5.186 | 问题: 请问2024年1月1日热线咨询即时答复率是百分之多少？
-- 示例2 | score=0.000 | 问题: 请问2024年1月1日人工话务总量是多少单？
-- 示例3 | score=0.000 | 问题: 请问2024年1月人工话务总量是多少单？
-- 示例4 | score=0.000 | 问题: 请问2024年人工话务总量是多少单？
+- 示例1 | score=1.000 | 问题: 请问2024年1月1日热线咨询即时答复率是百分之多少？
+- 示例2 | score=0.000 | 问题: 请问2024年1月1日有多少公卫医疗的办结工单用户作出了评价？
+- 示例3 | score=0.000 | 问题: 请问2024年公卫医疗专题各区县服务满意率分别是多少？
+- 示例4 | score=0.000 | 问题: 请问2024年1月公卫医疗专题各区县服务满意率分别是多少？
 【Step 1 | few-shot 文本块（注入到提示）】
-【示例1 | score=5.186】
+【示例1 | score=1.000】
 问题: 请问2024年1月1日热线咨询即时答复率是百分之多少？
 SQL: SELECT ROUND(1.0 * SUM(reply_on_time_cnt) / SUM(call_cnt) * 100, 2) AS 即时答复率百分比 FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';
 
 【示例2 | score=0.000】
-问题: 请问2024年1月1日人工话务总量是多少单？
-SQL: SELECT SUM(call_cnt) AS 人工话务总量 FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';
+问题: 请问2024年1月1日有多少公卫医疗的办结工单用户作出了评价？
+SQL: SELECT SUM(assess_cnt) AS 公卫医疗工单评价数 FROM sub_assess_total_day WHERE date(busi_time) = '2024-01-01' AND sub_name='公卫医疗';
 
 【示例3 | score=0.000】
-问题: 请问2024年1月人工话务总量是多少单？
-SQL: SELECT SUM(call_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strftime('%Y-%m', busi_time)='2024-01';
+问题: 请问2024年公卫医疗专题各区县服务满意率分别是多少？
+SQL: SELECT name AS 区县名称,ROUND(SUM(satisfaction_cnt)*100.0/SUM(item_num),2) AS 服务满意率 FROM sub_monitor_total_day WHERE strftime('%Y', busi_time)='2024' AND sub_name='公卫医疗' AND type_name='2' GROUP BY name;
 
 【示例4 | score=0.000】
-问题: 请问2024年人工话务总量是多少单？
-SQL: SELECT SUM(call_cnt) FROM call_overview_total_day AS 人工话务总量 WHERE strftime('%Y', busi_time)='2024';
+问题: 请问2024年1月公卫医疗专题各区县服务满意率分别是多少？
+SQL: SELECT name AS 区县名称,ROUND(SUM(satisfaction_cnt)*100.0/SUM(item_num),2) AS 服务满意率 FROM sub_monitor_total_day WHERE strftime('%Y-%m', busi_time)='2024-01' AND sub_name='公卫医疗' AND type_name='2' GROUP BY name;
 
 【Step 2 | 相关表（按相关度 Top-N）】
 - call_overview_total_day
@@ -740,10 +700,10 @@ TABLE order_type_items_total_day(md_id INTEGER, busi_time TEXT, order_type_name 
 TABLE item_bmh_total_day(md_id INTEGER, busi_time TEXT, reply_total INTEGER, receive_cnt INTEGER, handle_cnt INTEGER, hot_line_handle_cnt INTEGER, reply_on_time_cnt REAL, chan_type INTEGER)
 
 【参考示例】
-【示例1 | score=5.186】
+【示例1 | score=1.000】
 问题: 请问2024年1月1日热线咨询即时答复率是百分之多少？
 SQL: SELECT ROUND(1.0 * SUM(reply_on_time_cnt) / SUM(call_cnt) * 10
-...（后续 590 字省略）
+...（后续 837 字省略）
 【Step 4 | 模型原始输出】
 SELECT ROUND(1.0 * SUM(reply_on_time_cnt) / SUM(call_cnt) * 100, 2) AS 即时答复率百分比 FROM call_overview_total_day WHERE date(busi_time) = '2024-01-01';
 【Step 4 | 清洗后的 SQL】
