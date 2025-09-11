@@ -2,11 +2,7 @@ import os
 
 def _find_project_root() -> str:
     here = os.path.abspath(os.path.dirname(__file__))
-    candidates = [
-        here,
-        os.path.abspath(os.path.join(here, "..")),
-        os.path.abspath(os.path.join(here, "..", "..")),
-    ]
+    candidates = [here, os.path.abspath(os.path.join(here, "..")), os.path.abspath(os.path.join(here, "..", ".."))]
     for root in candidates:
         data_dir = os.path.join(root, "data")
         if os.path.isdir(data_dir):
@@ -15,9 +11,10 @@ def _find_project_root() -> str:
     return candidates[1]
 
 class Config:
-    # —— 模型设置 —— #
+    # —— 模型 —— #
     llm_model = "qwen3-8b"
-    embedding_model = ""
+    # 官方提供的文本向量模型（名称以赛方公告为准，可能是 "qwen3-embedder" 或类似）
+    embedding_model = "Qwen/Qwen3-Embedding-4B"
     reranker_model = ""
 
     # —— 路径 —— #
@@ -30,18 +27,24 @@ class Config:
     samples_path = os.path.join(data_path, "samples.jsonl").replace("\\", "/")
     schema_excel_path = os.path.join(data_path, "表结构.xlsx").replace("\\", "/")
     debug_log_path = os.path.join(result_path, "debug_log.txt")
+    embedding_cache_path = os.path.join(result_path, "embed_cache.jsonl")  # 语义向量缓存
 
-    # —— 推理与自纠错控制 —— #
-    few_shot_k = 4
-    max_schema_tables = 6
-    refinement_rounds = 2
+    # —— few-shot 语义检索控制 —— #
+    few_shot_k = 10
+    use_hybrid_retrieval = True     # 语义 + IDF 融合
+    retrieval_hybrid_alpha = 0.8    # 融合权重：alpha*semantic + (1-alpha)*idf
+    embedding_batch_size = 64
+
+    # —— 生成/纠错控制 —— #
+    max_schema_tables = 16
+    refinement_rounds = 5
     limit_rows_for_check = 3
     temperature = 0.3
     top_p = 0.7
 
-    # —— 可视化日志 —— #
-    verbose = True                 # 打印每个步骤
-    prompt_preview_chars = 1200    # 提示/修复提示预览最大字符数
-    show_alias_top = 30            # 先验信息里别名提示最多显示多少行
+    # —— 日志 —— #
+    verbose = True
+    prompt_preview_chars = 1200
+    show_alias_top = 30
 
 project_config = Config()

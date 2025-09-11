@@ -1,9 +1,36 @@
-import re, json, math, sqlite3
-from typing import List, Dict, Tuple, Any
+# -*- coding: utf-8 -*-
+import os, re, json, math, sqlite3, hashlib, time, random
+from typing import List, Dict, Tuple, Any, Optional
 import pandas as pd
+import numpy as np
 from langchain.prompts import ChatPromptTemplate
 
-# ====== 兼容旧接口（保留） ======
+# ===================== 基础配置安全获取 =====================
+try:
+    from config import project_config
+except Exception:
+    class _Cfg:
+        llm_model = "qwen3-8b"
+        embedding_model = "Qwen/Qwen3-Embedding-0.6B"
+        embedding_cache_path = os.path.join("result", "embed_cache.jsonl")
+        few_shot_k = 4
+        use_hybrid_retrieval = True
+        retrieval_hybrid_alpha = 0.8
+        embedding_batch_size = 64
+        max_schema_tables = 6
+        refinement_rounds = 2
+        limit_rows_for_check = 3
+        temperature = 0.3
+        top_p = 0.7
+        schema_excel_path = os.path.join("data", "表结构.xlsx")
+        db_sqlite_url = os.path.join("data", "data.db")
+        show_alias_top = 30
+
+
+    project_config = _Cfg()
+
+
+# ===================== 旧接口兼容（保留） =====================
 def create_sql_template():
     return ChatPromptTemplate.from_template(
         "你是一个只负责生成 SQLite 语句的助手。你必须严格按照用户的需求，仅输出 SQLite 语句本身，不包含任何解释、注释或多余内容。所有输出都必须是完整的 SQLite 语句\n"
@@ -13,26 +40,26 @@ def create_sql_template():
         "SQLite语句：\n"
     )
 
+
 def process_sql_answer(answer: str) -> str:
     """清洗模型输出，仅保留一条以分号结尾的 SELECT 语句。"""
     if not isinstance(answer, str):
         answer = str(answer)
-    answer = answer.strip()
-    # 去掉 Markdown 围栏
-    answer = answer.replace("```sql", "").replace("```", "").strip("`").strip()
-    # 抽取 SELECT ... ;
-    m = re.search(r"(SELECT\b.*?;)", answer, flags=re.S | re.I)
+    s = answer.strip()
+    s = s.replace("```sql", "").replace("```", "").strip("`").strip()
+    m = re.search(r"(SELECT\b.*?;)", s, flags=re.S | re.I)
     if m:
-        answer = m.group(1)
-    # 兜底分号
-    if not answer.endswith(";"):
-        answer += ";"
-    return answer
+        s = m.group(1)
+    if not s.endswith(";"):
+        s += ";"
+    return s
 
-# ====== 文本处理 & few-shot 检索（带打分，便于日志显示） ======
+
+# ===================== 轻量分词/IDF =====================
 def _tokenize(s: str) -> List[str]:
     s = re.sub(r"[^\w\u4e00-\u9fa5]+", " ", str(s).lower())
     return [t for t in s.split() if t]
+
 
 def _idf(all_docs_tokens: List[List[str]]) -> Dict[str, float]:
     N = len(all_docs_tokens)
@@ -42,36 +69,202 @@ def _idf(all_docs_tokens: List[List[str]]) -> Dict[str, float]:
             df[w] = df.get(w, 0) + 1
     return {w: math.log((N + 1) / (c + 0.5)) for w, c in df.items()}
 
+
 def _sim_idf_overlap(q_toks: List[str], d_toks: List[str], idf: Dict[str, float]) -> float:
     return sum(idf.get(w, 0.0) for w in (set(q_toks) & set(d_toks)))
 
-def load_samples(samples_path: str) -> List[Dict[str, Any]]:
-    samples: List[Dict[str, Any]] = []
-    try:
-        with open(samples_path, "r", encoding="utf-8") as f:
-            for line in f:
-                j = json.loads(line)
-                if "question" in j and "sql" in j:
-                    samples.append(j)
-    except Exception:
-        pass
-    return samples
 
-def pick_few_shots(question: str, samples: List[Dict[str, Any]], k: int = 4) -> List[Dict[str, Any]]:
-    """返回前 k 条样例，并在每条样例里附加 '_score' 字段用于日志展示。"""
-    if not samples or k <= 0:
-        return []
-    q_toks = _tokenize(question)
-    corpus_tokens = [_tokenize(s["question"]) for s in samples]
-    idf = _idf(corpus_tokens)
-    scored = []
-    for i, s in enumerate(samples):
-        score = _sim_idf_overlap(q_toks, corpus_tokens[i], idf)
-        s2 = dict(s)
-        s2["_score"] = float(score)
-        scored.append((score, s2))
-    scored.sort(key=lambda x: x[0], reverse=True)
-    return [s for _, s in scored[:k]]
+# ===================== 嵌入：缓存 + 退避重试 =====================
+try:
+    from model.ai_loader import embed_client
+except Exception:
+    embed_client = None  # 允许缺省，运行到用到时再报错/回退
+
+
+class _EmbedCache:
+    """简单 JSONL 缓存：key= model:sha256(text) -> 向量(list[float])"""
+
+    def __init__(self, path: str, model_name: str):
+        self.path = path
+        self.model = model_name
+        self.mem: Dict[str, List[float]] = {}
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        if os.path.exists(path):
+            with open(path, "r", encoding="utf-8") as f:
+                for line in f:
+                    try:
+                        kv = json.loads(line)
+                        self.mem[kv["k"]] = kv["v"]
+                    except Exception:
+                        continue
+
+    def _key(self, text: str) -> str:
+        h = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        return f"{self.model}:{h}"
+
+    def get(self, text: str) -> Optional[List[float]]:
+        return self.mem.get(self._key(text))
+
+    def put(self, text: str, vec: List[float]):
+        k = self._key(text)
+        if k in self.mem:
+            return
+        self.mem[k] = vec
+        with open(self.path, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"k": k, "v": vec}) + "\n")
+
+
+def _l2_normalize(mat: np.ndarray) -> np.ndarray:
+    n = np.linalg.norm(mat, axis=1, keepdims=True) + 1e-12
+    return mat / n
+
+
+def _cosine(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    return a @ b / (np.linalg.norm(b) + 1e-12)
+
+
+def _embed_texts(texts: List[str],
+                 model_name: str,
+                 batch_size: int = 64,
+                 cache: Optional[_EmbedCache] = None,
+                 max_retries: int = 6,
+                 base_sleep: float = 0.8) -> np.ndarray:
+    """
+    批量生成文本向量（官方 /llm/v1/embeddings），带缓存 + 指数退避。失败抛异常给上层回退到 IDF。
+    """
+    if embed_client is None:
+        raise RuntimeError("embed_client 未初始化")
+
+    # 命中缓存与候选批次
+    vecs: List[Optional[np.ndarray]] = []
+    to_query, idx_map = [], {}
+    for i, t in enumerate(texts):
+        v = cache.get(t) if cache else None
+        if v is None:
+            idx_map[i] = len(to_query)
+            to_query.append(t)
+            vecs.append(None)
+        else:
+            vecs.append(np.array(v, dtype="float32"))
+
+    # 若全命中缓存
+    if not to_query:
+        return np.stack(vecs, axis=0)
+
+    # 调接口补齐（带重试）
+    last_err = None
+    for st in range(0, len(to_query), batch_size):
+        batch = to_query[st: st + batch_size]
+        delay = base_sleep
+        for attempt in range(max_retries):
+            try:
+                resp = embed_client.embeddings.create(model=model_name, input=batch)
+                embs = [np.array(d.embedding, dtype="float32") for d in resp.data]
+                # 写缓存并回填
+                if cache:
+                    for j, e in enumerate(embs):
+                        cache.put(batch[j], e.astype("float32").tolist())
+                for orig_i, qpos in idx_map.items():
+                    if st <= qpos < st + len(batch):
+                        vecs[orig_i] = embs[qpos - st]
+                time.sleep(0.25)  # 轻微 QPS 限速
+                break
+            except Exception as e:
+                last_err = e
+                # 429 / 5xx 等：指数退避+抖动
+                msg = str(e).lower()
+                if any(k in msg for k in ("429", "rate limit", "temporarily", "timeout", "service unavailable")):
+                    time.sleep(delay * (1.3 + random.random()))
+                    delay = min(delay * 2, 10.0)
+                    continue
+                # 其他错误直接抛出
+                raise
+        else:
+            # 某个批次重试耗尽
+            raise last_err
+
+    # 兜底：若仍有 None（极少见），填 0 向量
+    max_dim = max((len(v) for v in vecs if v is not None), default=768)
+    for i in range(len(vecs)):
+        if vecs[i] is None:
+            vecs[i] = np.zeros((max_dim,), dtype="float32")
+    return np.stack(vecs, axis=0)
+
+
+# ===================== Few-shot 语义检索（混合） =====================
+class FewShotRetriever:
+    """
+    用法：
+        r = FewShotRetriever(project_config)
+        r.build(samples)  # samples: list[{question, sql, ...}]
+        shots = r.top_k(question, k=project_config.few_shot_k)  # 每条含 _score
+    """
+
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.samples: List[Dict[str, Any]] = []
+        self.sample_vec: Optional[np.ndarray] = None
+        self._tok_samples: List[List[str]] = []
+        self._idf: Dict[str, float] = {}
+        self.cache = _EmbedCache(getattr(cfg, "embedding_cache_path", os.path.join("result", "embed_cache.jsonl")),
+                                 getattr(cfg, "embedding_model", "Qwen/Qwen3-Embedding-0.6B"))
+
+    def build(self, samples: List[Dict[str, Any]]):
+        self.samples = [s for s in samples if "question" in s and "sql" in s]
+        # 语义向量（失败自动回退到 IDF）
+        try:
+            texts = [str(s["question"]) for s in self.samples]
+            mat = _embed_texts(
+                texts,
+                getattr(self.cfg, "embedding_model", "Qwen/Qwen3-Embedding-0.6B"),
+                getattr(self.cfg, "embedding_batch_size", 64),
+                self.cache
+            )
+            self.sample_vec = _l2_normalize(mat.astype("float32"))
+        except Exception as e:
+            print("语义向量构建失败，回退到 IDF：", e)
+            self.sample_vec = None
+        # IDF 索引
+        self._tok_samples = [_tokenize(s["question"]) for s in self.samples]
+        self._idf = _idf(self._tok_samples)
+
+    def _idf_scores(self, q: str) -> np.ndarray:
+        qtok = _tokenize(q)
+        scores = [_sim_idf_overlap(qtok, toks, self._idf) for toks in self._tok_samples]
+        mx = max(scores) if scores else 1.0
+        return np.array([(s / mx if mx > 0 else 0.0) for s in scores], dtype="float32")
+
+    def _semantic_scores(self, q: str) -> Optional[np.ndarray]:
+        if self.sample_vec is None:
+            return None
+        try:
+            qv = _embed_texts([q], getattr(self.cfg, "embedding_model", "Qwen/Qwen3-Embedding-0.6B"),
+                              1, self.cache)[0]
+            qv = qv / (np.linalg.norm(qv) + 1e-12)
+            cos = self.sample_vec @ qv  # [-1,1]
+            return (cos + 1.0) / 2.0
+        except Exception as e:
+            print("查询向量失败，回退到 IDF：", e)
+            return None
+
+    def top_k(self, question: str, k: int = 4) -> List[Dict[str, Any]]:
+        if not self.samples or k <= 0:
+            return []
+        idf_s = self._idf_scores(question)
+        sem_s = self._semantic_scores(question)
+        if sem_s is None or not getattr(self.cfg, "use_hybrid_retrieval", True):
+            fused = idf_s
+        else:
+            a = float(getattr(self.cfg, "retrieval_hybrid_alpha", 0.8))
+            fused = a * sem_s + (1.0 - a) * idf_s
+        order = np.argsort(-fused)[:k]
+        out = []
+        for idx in order:
+            item = dict(self.samples[idx])
+            item["_score"] = float(fused[idx])
+            out.append(item)
+        return out
+
 
 def few_shot_block(examples: List[Dict[str, Any]]) -> str:
     if not examples:
@@ -80,20 +273,13 @@ def few_shot_block(examples: List[Dict[str, Any]]) -> str:
     for i, ex in enumerate(examples, 1):
         q = str(ex["question"]).strip().replace("\n", " ")
         sql = process_sql_answer(ex["sql"])
-        lines.append(f"【示例{i} | score={ex.get('_score', 0):.3f}】\n问题: {q}\nSQL: {sql}\n")
+        sc = ex.get("_score", 0.0)
+        lines.append(f"【示例{i} | score={sc:.3f}】\n问题: {q}\nSQL: {sql}\n")
     return "\n".join(lines)
 
-# ====== schema & 先验信息抽取 ======
+
+# ===================== Schema & 先验 =====================
 def extract_sqlite_schema(db_path: str) -> Dict[str, Dict[str, Any]]:
-    """
-    返回：
-    {
-      table: {
-        "columns": [(name, type, notnull, dflt, pk), ...],
-        "fks": [(from_col, to_table, to_col), ...]
-      }, ...
-    }
-    """
     meta: Dict[str, Dict[str, Any]] = {}
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
@@ -109,40 +295,33 @@ def extract_sqlite_schema(db_path: str) -> Dict[str, Dict[str, Any]]:
     conn.close()
     return meta
 
+
 def read_alias_from_excel(excel_path: str) -> Dict[str, List[str]]:
-    """
-    读取《表结构.xlsx》以获取业务别名/字段含义。
-    返回 { "table.column": ["别名1","别名2",...], ... }
-    """
     alias: Dict[str, List[str]] = {}
     try:
         df = pd.read_excel(excel_path)
     except Exception:
         return alias
-
     cols = [c.lower() for c in df.columns]
-    cand_table = [i for i, c in enumerate(cols) if c in ("table", "表", "表名", "table_name")]
-    cand_col = [i for i, c in enumerate(cols) if c in ("column", "字段", "字段名", "列", "col", "column_name")]
-    cand_alias = [i for i, c in enumerate(cols) if c in ("别名", "业务别名", "描述", "说明", "comment", "remark")]
-
-    if not cand_table or not cand_col:
+    it = next((i for i, c in enumerate(cols) if c in ("table", "表", "表名", "table_name")), None)
+    ic = next((i for i, c in enumerate(cols) if c in ("column", "字段", "字段名", "列", "col", "column_name")), None)
+    ia = next((i for i, c in enumerate(cols) if c in ("别名", "业务别名", "描述", "说明", "comment", "remark")), None)
+    if it is None or ic is None:
         return alias
-    i_t, i_c = cand_table[0], cand_col[0]
-    i_a = cand_alias[0] if cand_alias else None
-
     for _, row in df.iterrows():
-        t = str(row[df.columns[i_t]]).strip()
-        c = str(row[df.columns[i_c]]).strip()
+        t = str(row[df.columns[it]]).strip()
+        c = str(row[df.columns[ic]]).strip()
         if not t or not c:
             continue
         key = f"{t}.{c}"
         vals: List[str] = []
-        if i_a is not None:
-            raw = str(row[df.columns[i_a]]).strip()
+        if ia is not None:
+            raw = str(row[df.columns[ia]]).strip()
             if raw and raw.lower() not in ("nan", "none"):
                 vals = [w for w in _tokenize(raw) if w]
         alias[key] = list(set(vals))
     return alias
+
 
 def _table_score(question_tokens: List[str], table: str, cols: List[Tuple], alias: Dict[str, List[str]]) -> float:
     names = [table] + [c[0] for c in cols]
@@ -154,6 +333,7 @@ def _table_score(question_tokens: List[str], table: str, cols: List[Tuple], alia
     inter = set(question_tokens) & words
     return len(inter) / math.log(len(cols) + 2)
 
+
 def select_relevant_schema(question: str,
                            schema_meta: Dict[str, Any],
                            alias: Dict[str, List[str]],
@@ -164,8 +344,8 @@ def select_relevant_schema(question: str,
         s = _table_score(q_toks, t, info["columns"], alias)
         scored.append((s, t))
     scored.sort(key=lambda x: x[0], reverse=True)
-    chosen = {t: schema_meta[t] for _, t in scored[:max(1, top_n)]}
-    return chosen
+    return {t: schema_meta[t] for _, t in scored[:max(1, top_n)]}
+
 
 def compact_schema_text(schema_sel: Dict[str, Any]) -> str:
     lines = []
@@ -173,6 +353,7 @@ def compact_schema_text(schema_sel: Dict[str, Any]) -> str:
         cols = ", ".join([f"{c[0]} {c[1]}" if c[1] else c[0] for c in info["columns"]])
         lines.append(f"TABLE {t}({cols})")
     return "\n".join(lines)
+
 
 def prior_info_text(schema_sel: Dict[str, Any], alias: Dict[str, List[str]], alias_top: int = 30) -> str:
     fk_lines = []
@@ -186,7 +367,7 @@ def prior_info_text(schema_sel: Dict[str, Any], alias: Dict[str, List[str]], ali
             if alias.get(k):
                 alias_lines.append(f"{k} ≈ {', '.join(sorted(set(alias[k])))}")
     if alias_top and len(alias_lines) > alias_top:
-        alias_lines = alias_lines[:alias_top] + [f"...（其余 {len(alias_lines)-alias_top} 条省略）"]
+        alias_lines = alias_lines[:alias_top] + [f"...（其余 {len(alias_lines) - alias_top} 条省略）"]
     txt = ""
     if fk_lines:
         txt += "外键关系：\n" + "\n".join(fk_lines) + "\n"
@@ -194,7 +375,8 @@ def prior_info_text(schema_sel: Dict[str, Any], alias: Dict[str, List[str]], ali
         txt += "业务别名/字段含义提示：\n" + "\n".join(alias_lines) + "\n"
     return txt.strip()
 
-# ====== 提示模板 V2（含先验、few-shot、规则） ======
+
+# ===================== Prompt & 自纠错 =====================
 def build_prompt_v2(schema_text: str, prior_text: str, fewshot: str, question: str) -> str:
     rules = (
         "【生成规则】\n"
@@ -216,7 +398,7 @@ def build_prompt_v2(schema_text: str, prior_text: str, fewshot: str, question: s
     blocks.append(f"【问题】\n{question}\n【输出】\n仅给出 SQL：")
     return "\n\n".join(blocks)
 
-# ====== SQLite 执行与自纠错（新增 debug 版本，返回试跑 SQL） ======
+
 def _attach_limit(sql: str, limit_n: int) -> str:
     s = sql.strip().rstrip(";")
     if re.match(r"^\s*select\b", s, flags=re.I):
@@ -226,22 +408,9 @@ def _attach_limit(sql: str, limit_n: int) -> str:
         return s
     return sql if sql.endswith(";") else sql + ";"
 
-def try_execute_sql(db_path: str, sql: str, limit_n: int = 3) -> Tuple[bool, str]:
-    try:
-        conn = sqlite3.connect(db_path)
-        cur = conn.cursor()
-        trial = _attach_limit(sql, limit_n)
-        cur.execute(trial)
-        rows = cur.fetchall()
-        col_names = [d[0] for d in cur.description] if cur.description else []
-        conn.close()
-        shape = f"rows={len(rows)}, cols={len(col_names)}"
-        return True, shape
-    except Exception as e:
-        return False, f"{type(e).__name__}: {str(e)}"
 
 def try_execute_sql_debug(db_path: str, sql: str, limit_n: int = 3) -> Tuple[bool, str, str]:
-    """与 try_execute_sql 相同，但额外返回 trial_sql（加了 LIMIT 的 SQL），便于日志显示。"""
+    """返回 (是否成功, 结果形状/错误文本, trial_sql)。"""
     trial = _attach_limit(sql, limit_n)
     try:
         conn = sqlite3.connect(db_path)
@@ -255,19 +424,56 @@ def try_execute_sql_debug(db_path: str, sql: str, limit_n: int = 3) -> Tuple[boo
     except Exception as e:
         return False, f"{type(e).__name__}: {str(e)}", trial
 
+
+# —— 新增：执行探测（拿到样例行，便于判断“空/全 NULL”） —— #
+def try_execute_sql_probe(db_path: str, sql: str, limit_n: int = 5) -> Tuple[
+    bool, str, str, List[Tuple[Any, ...]], List[str]]:
+    """
+    返回：
+      ok: bool
+      info: 若 ok 则 'rows=X, cols=Y'，否则错误文本
+      trial_sql: 实际执行 SQL（自动附加 LIMIT）
+      rows: 取回的前 limit_n 行（tuple）
+      col_names: 列名列表
+    """
+    trial = _attach_limit(sql, limit_n)
+    try:
+        conn = sqlite3.connect(db_path)
+        cur = conn.cursor()
+        cur.execute(trial)
+        rows = cur.fetchall()
+        col_names = [d[0] for d in cur.description] if cur.description else []
+        conn.close()
+        shape = f"rows={len(rows)}, cols={len(col_names)}"
+        return True, shape, trial, rows, col_names
+    except Exception as e:
+        return False, f"{type(e).__name__}: {str(e)}", trial, [], []
+
+
+def inspect_empty_or_all_null(rows: List[Tuple[Any, ...]]) -> Tuple[bool, str]:
+    """
+    判断结果是否“空”或“全为 NULL”：
+      - 空：len(rows) == 0
+      - 全 NULL：有行但每行所有值均为 None
+    返回 (need_fix:bool, reason:str in {"EMPTY","ALL_NULL",""})
+    """
+    if len(rows) == 0:
+        return True, "EMPTY"
+    all_null = True
+    for r in rows:
+        if any(v is not None for v in r):
+            all_null = False
+            break
+    if all_null:
+        return True, "ALL_NULL"
+    return False, ""
+
+
 def build_refine_prompt(previous_sql: str,
                         error_or_shape: str,
                         question: str,
                         schema_text: str,
                         prior_text: str) -> str:
-    """
-    生成“基于错误/结果形状”的修复提示，用于自纠错轮次。
-    previous_sql : 上一轮生成的 SQL（已清洗）
-    error_or_shape : 上次试跑的错误信息，或 OK 时的结果形状描述（rows/cols）
-    question : 原问题
-    schema_text : 本题注入提示的 schema 子集文本
-    prior_text : 先验信息（外键/业务别名等），可为空
-    """
     head = "上一次生成的 SQL 未通过本地执行，请根据错误/结果形状修复。"
     info = f"【问题】\n{question}\n\n【数据库结构（子集）】\n{schema_text}"
     if prior_text:
@@ -279,7 +485,8 @@ def build_refine_prompt(previous_sql: str,
         "【修复要求】\n"
         "A) 仅返回一条完整的 SQLite 查询（以分号结尾）；\n"
         "B) 如果是列名/表名错误，请改为 schema 中存在的名称；\n"
-        "C) 如果是语法错误或聚合/分组问题，请修正语法并保证可执行；\n"
-        "D) 保持与问题一致的语义。"
+        "C) 若结果为空/全为 NULL，请检查连接条件/过滤范围/聚合表达式（适当放宽筛选、添加 IFNULL/COALESCE 避免除零）；\n"
+        "D) 如果是语法或聚合/分组问题，请修正语法并保证可执行；\n"
+        "E) 保持与问题一致的语义。"
     )
     return "\n".join([head, info, tail])

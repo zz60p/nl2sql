@@ -1,11 +1,9 @@
-import os
-import sys
-import json
-import warnings
+# -*- coding: utf-8 -*-
+import os, sys, json, warnings
 import pandas as pd
 from typing import List
 
-# -------- 导入兜底：确保从根目录或 src 目录运行都能找到模块 --------
+# -------- 导入兜底：从根目录或 src 执行都能找到模块 --------
 _CUR = os.path.abspath(os.path.dirname(__file__))
 _PARENT = os.path.abspath(os.path.join(_CUR, ".."))
 if _PARENT not in sys.path:
@@ -17,187 +15,168 @@ if _CUR not in sys.path:
 from config import project_config
 from model.ai_loader import client
 from utils import (
-    build_prompt_v2, process_sql_answer, load_samples, pick_few_shots, few_shot_block,
+    build_prompt_v2, process_sql_answer, few_shot_block,
     extract_sqlite_schema, read_alias_from_excel, select_relevant_schema,
-    compact_schema_text, prior_info_text, try_execute_sql_debug, build_refine_prompt
+    compact_schema_text, prior_info_text, try_execute_sql_probe, build_refine_prompt,
+    FewShotRetriever, inspect_empty_or_all_null
 )
 
 warnings.filterwarnings("ignore")
 
-# --- 简易 logger：同时打印到控制台和 result/debug_log.txt ---
-class Logger:
-    def __init__(self, path: str):
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        self.f = open(path, "w", encoding="utf-8")
-    def log(self, s: str = ""):
-        print(s)
-        self.f.write(s + "\n")
-        self.f.flush()
-    def close(self):
-        try:
-            self.f.close()
-        except Exception:
-            pass
+# ========= 带缓存与退避的 LLM 调用 =========
+class _LLMCaller:
+    def __init__(self, cache_path: str, model_name: str):
+        self.cache_path = cache_path
+        self.model_name = model_name
+        os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+        self.cache = {}
+        if os.path.exists(cache_path):
+            with open(cache_path, "r", encoding="utf-8") as f:
+                for line in f:
+                    try:
+                        kv = json.loads(line)
+                        self.cache[kv["k"]] = kv["v"]
+                    except Exception:
+                        continue
 
-LOG = Logger(project_config.debug_log_path)
+    def _key(self, prompt: str) -> str:
+        h = __import__("hashlib").sha256(prompt.encode("utf-8")).hexdigest()
+        return f"{self.model_name}:{h}"
 
-def _preview(text: str, n: int) -> str:
-    return text if len(text) <= n else text[:n] + f"\n...（后续 {len(text)-n} 字省略）"
+    def call(self, prompt: str,
+             temperature: float,
+             top_p: float,
+             qps_delay: float = 0.8,
+             max_retries: int = 8,
+             initial_delay: float = 1.0,
+             max_delay: float = 30.0) -> str:
+        key = self._key(prompt)
+        if key in self.cache:
+            if qps_delay > 0:
+                __import__("time").sleep(qps_delay)
+            return self.cache[key]
 
-def _llm_completion(prompt: str) -> str:
-    resp = client.chat.completions.create(
-        model=project_config.llm_model,
-        messages=[{"role": "user", "content": prompt}],
-        temperature=project_config.temperature,
-        top_p=project_config.top_p,
-        extra_body={"enable_thinking": False}
-    )
-    return resp.choices[0].message.content
+        delay = initial_delay
+        last_err = None
+        import time, random
+        for _ in range(max_retries):
+            try:
+                resp = client.chat.completions.create(
+                    model=project_config.llm_model,
+                    messages=[{"role": "user", "content": prompt}],
+                    temperature=temperature,
+                    top_p=top_p,
+                    extra_body={"enable_thinking": False}
+                )
+                content = resp.choices[0].message.content
+                self.cache[key] = content
+                with open(self.cache_path, "a", encoding="utf-8") as f:
+                    f.write(json.dumps({"k": key, "v": content}, ensure_ascii=False) + "\n")
+                if qps_delay > 0:
+                    time.sleep(qps_delay)
+                return content
+            except Exception as e:
+                last_err = e
+                msg = str(e).lower()
+                if any(k in msg for k in ("429","rate limit","temporar","timeout","service")):
+                    wait = min(max_delay, delay * (1.5 + random.random()))
+                    time.sleep(wait)
+                    delay = max(delay * 2, wait)
+                    continue
+                break
+        raise last_err
 
+_llm = _LLMCaller(os.path.join(project_config.result_path, "llm_cache.jsonl"),
+                  project_config.llm_model).call
+
+# ========= SQL 生成（含空/NULL 触发的自纠错） =========
 def generate_sql_with_refine(question: str,
                              schema_text: str,
                              prior_text: str,
                              fewshot_text: str) -> str:
-    """首轮生成 + 本地执行校验 + 最多 N 轮基于错误/形状的自纠错（含详细日志）。"""
-
-    # ---- Step 3: 构造提示并预览 ----
+    # 首轮
     prompt = build_prompt_v2(schema_text, prior_text, fewshot_text, question)
-    if project_config.verbose:
-        LOG.log("【Step 3 | Prompt 预览】")
-        LOG.log(_preview(prompt, project_config.prompt_preview_chars))
-
-    # ---- Step 4: 首轮生成 ----
-    raw = _llm_completion(prompt)
-    if project_config.verbose:
-        LOG.log("【Step 4 | 模型原始输出】")
-        LOG.log(_preview(raw, 1200))
+    raw = _llm(prompt, project_config.temperature, project_config.top_p)
     sql = process_sql_answer(raw)
-    if project_config.verbose:
-        LOG.log("【Step 4 | 清洗后的 SQL】")
-        LOG.log(sql)
 
-    # ---- Step 5: 本地执行试跑 ----
-    ok, info, trial_sql = try_execute_sql_debug(project_config.db_sqlite_url, sql, project_config.limit_rows_for_check)
-    if project_config.verbose:
-        LOG.log("【Step 5 | 试跑 SQL（自动附加 LIMIT）】")
-        LOG.log(trial_sql)
-        LOG.log(f"【Step 5 | 试跑结果】{ 'OK ' + info if ok else 'ERROR ' + info }")
-
+    ok, info, _, rows, _ = try_execute_sql_probe(project_config.db_sqlite_url, sql, project_config.limit_rows_for_check)
     if ok:
-        return sql
+        need_fix, reason = inspect_empty_or_all_null(rows)
+        if not need_fix:
+            return sql
+        # 执行成功但结果空/全 NULL，也进入修复
+        msg = "执行成功但结果为空" if reason == "EMPTY" else "执行成功但结果全为 NULL"
+        prev, err = sql, msg + f"（{info}）"
+    else:
+        prev, err = sql, info
 
-    # ---- Step 6: 迭代修复 ----
-    prev = sql
-    err = info
-    for r in range(project_config.refinement_rounds):
+    # 迭代修复
+    for _ in range(getattr(project_config, "refinement_rounds", 2)):
         refine_prompt = build_refine_prompt(prev, err, question, schema_text, prior_text)
-        if project_config.verbose:
-            LOG.log(f"【Step 6-Round{r+1} | 修复提示 预览】")
-            LOG.log(_preview(refine_prompt, project_config.prompt_preview_chars))
-
-        raw2 = _llm_completion(refine_prompt)
-        if project_config.verbose:
-            LOG.log(f"【Step 6-Round{r+1} | 模型原始输出】")
-            LOG.log(_preview(raw2, 1200))
-
+        raw2 = _llm(refine_prompt, project_config.temperature, project_config.top_p)
         sql2 = process_sql_answer(raw2)
-        if project_config.verbose:
-            LOG.log(f"【Step 6-Round{r+1} | 清洗后的 SQL】")
-            LOG.log(sql2)
-
-        ok2, info2, trial2 = try_execute_sql_debug(project_config.db_sqlite_url, sql2, project_config.limit_rows_for_check)
-        if project_config.verbose:
-            LOG.log(f"【Step 6-Round{r+1} | 试跑 SQL】")
-            LOG.log(trial2)
-            LOG.log(f"【Step 6-Round{r+1} | 试跑结果】{ 'OK ' + info2 if ok2 else 'ERROR ' + info2 }")
-
+        ok2, info2, _, rows2, _ = try_execute_sql_probe(project_config.db_sqlite_url, sql2, project_config.limit_rows_for_check)
         if ok2:
-            return sql2
-        prev, err = sql2, info2
+            need_fix2, reason2 = inspect_empty_or_all_null(rows2)
+            if not need_fix2:
+                return sql2
+            prev, err = sql2, ( "执行成功但结果为空" if reason2 == "EMPTY" else "执行成功但结果全为 NULL") + f"（{info2}）"
+        else:
+            prev, err = sql2, info2
 
-    # 兜底返回最后一次
-    return prev
+    return prev  # 兜底返回最后一次
 
+# ========= 主流程 =========
 def process_data_questions():
-    # 路径提示
-    if project_config.verbose:
-        LOG.log("========== 运行环境 ==========")
-        LOG.log(f"[Path] base_path     = {os.path.abspath(project_config.base_path)}")
-        LOG.log(f"[Path] data_path     = {os.path.abspath(project_config.data_path)}")
-        LOG.log(f"[Path] db_sqlite_url = {os.path.abspath(project_config.db_sqlite_url)}")
-        LOG.log("=============================\n")
-
-    if not os.path.exists(project_config.db_sqlite_url):
-        raise FileNotFoundError(
-            "未找到 data.db：\n"
-            f"  期望路径: {os.path.abspath(project_config.db_sqlite_url)}\n"
-            "请确认 data/ 目录在【项目根目录】下。"
-        )
-
     os.makedirs(os.path.dirname(project_config.data_answer_path), exist_ok=True)
 
-    # ---- Step 0: 读取 few-shot 样例与 schema/先验 ----
-    samples = load_samples(project_config.samples_path)
-    schema_meta = extract_sqlite_schema(project_config.db_sqlite_url)
-    alias_map = read_alias_from_excel(project_config.schema_excel_path)
+    # 样例加载与语义检索器
+    samples = []
+    with open(project_config.samples_path, "r", encoding="utf-8") as f:
+        for line in f:
+            if line.strip():
+                try:
+                    samples.append(json.loads(line))
+                except Exception:
+                    pass
+    retriever = FewShotRetriever(project_config)
+    retriever.build(samples)
 
+    # schema/先验
+    schema_meta = extract_sqlite_schema(project_config.db_sqlite_url)
+    alias_map   = read_alias_from_excel(project_config.schema_excel_path)
+
+    # 题目
     data = pd.read_json(project_config.questions_path, lines=True, encoding="utf-8")
 
     out_sqls: List[str] = []
-    for idx, row in data.iterrows():
-        qid = row.get("id", idx)
+    for _, row in data.iterrows():
         q = str(row["question"])
 
-        LOG.log("\n============================================================")
-        LOG.log(f"【Question #{qid}】{q}")
-        LOG.log("============================================================")
-
-        # ---- Step 1: few-shot ----
-        shots = pick_few_shots(q, samples, k=project_config.few_shot_k)
+        # few-shot（语义/混合）
+        shots = retriever.top_k(q, k=getattr(project_config, "few_shot_k", 4))
         shot_text = few_shot_block(shots)
-        if project_config.verbose:
-            LOG.log("【Step 1 | few-shot 检索结果】")
-            if shots:
-                for i, ex in enumerate(shots, 1):
-                    LOG.log(f"- 示例{i} | score={ex.get('_score', 0):.3f} | 问题: {ex['question']}")
-            else:
-                LOG.log("- （无可用示例）")
-            LOG.log("【Step 1 | few-shot 文本块（注入到提示）】")
-            LOG.log(_preview(shot_text if shot_text else "（空）", 1000))
 
-        # ---- Step 2: schema linking（选子集）+ 先验 ----
-        schema_sel = select_relevant_schema(q, schema_meta, alias_map, top_n=project_config.max_schema_tables)
+        # schema linking + 先验
+        schema_sel  = select_relevant_schema(q, schema_meta, alias_map,
+                                             top_n=getattr(project_config, "max_schema_tables", 6))
         schema_text = compact_schema_text(schema_sel)
-        prior_text = prior_info_text(schema_sel, alias_map, alias_top=project_config.show_alias_top)
-        if project_config.verbose:
-            LOG.log("【Step 2 | 相关表（按相关度 Top-N）】")
-            LOG.log("\n".join([f"- {t}" for t in schema_sel.keys()]))
-            LOG.log("【Step 2 | schema 文本块（注入到提示）】")
-            LOG.log(schema_text)
-            LOG.log("【Step 2 | 先验信息（外键/业务别名）】")
-            LOG.log(_preview(prior_text if prior_text else "（无外键/别名可用）", 1200))
+        prior_text  = prior_info_text(schema_sel, alias_map, alias_top=getattr(project_config,"show_alias_top",30))
 
-        # ---- Step 3~6: 生成 + 自纠错 ----
+        # 生成 + 自纠错（含空/NULL 检测）
         sql = generate_sql_with_refine(q, schema_text, prior_text, shot_text)
         out_sqls.append(sql)
 
-        # —— 控制台按“问题/SQL”格式输出（最终 SQL） —— #
-        LOG.log("【FINAL 输出】")
-        LOG.log(f"问题：{q}")
-        LOG.log(f"SQL：{sql}")
+        # 控制台最简输出
+        print(f"问题：{q}")
+        print(f"SQL：{sql}")
 
+    # 写 results.jsonl
     data["sql"] = out_sqls
-    output = data[["id", "sql"]]
-
-    # 写出 JSONL（评测使用）
+    output = data[["id","sql"]]
     with open(project_config.data_answer_path, "w", encoding="utf-8") as f:
         for _, row in output.iterrows():
-            record = {"id": row["id"], "sql": row["sql"]}
-            f.write(json.dumps(record, ensure_ascii=False) + "\n")
-
-    LOG.log("\n已写出：{}".format(os.path.abspath(project_config.data_answer_path)))
-    LOG.log("完整调试日志：{}".format(os.path.abspath(project_config.debug_log_path)))
-    LOG.close()
+            f.write(json.dumps({"id": row["id"], "sql": row["sql"]}, ensure_ascii=False) + "\n")
 
 if __name__ == "__main__":
     process_data_questions()

@@ -1,0 +1,299 @@
+# -*- coding: utf-8 -*-
+"""
+从 result/samples_with_result.jsonl 划分 train/test：
+- train 用作 few-shot（question+sql）
+- test 只用 question 生成 SQL，执行得到 pred_result
+比较 pred_result 与 GT result（仅“数据值”，忽略列名/顺序/行顺序）
+对每条 test 仅打印：
+Question: ...
+Level: ...
+GT: [...]
+PRED: [...]
+MATCH: True/False
+末尾输出：
+- Accuracy（匹配率）
+- Syntax Correctness（语法正确率：能否成功执行）
+"""
+import os, sys, json, hashlib, sqlite3, random, time
+from typing import List, Dict, Any, Tuple
+
+# -------- 导入兜底 --------
+_CUR = os.path.abspath(os.path.dirname(__file__))
+_PARENT = os.path.abspath(os.path.join(_CUR, ".."))
+if _PARENT not in sys.path:
+    sys.path.insert(0, _PARENT)
+if _CUR not in sys.path:
+    sys.path.insert(0, _CUR)
+# -------------------------
+
+from config import project_config
+from model.ai_loader import client
+from utils import (
+    build_prompt_v2, process_sql_answer, few_shot_block,
+    extract_sqlite_schema, read_alias_from_excel, select_relevant_schema,
+    compact_schema_text, prior_info_text, FewShotRetriever,
+    try_execute_sql_probe, inspect_empty_or_all_null, build_refine_prompt
+)
+
+# ==================== LLM（缓存+退避） ====================
+class _LLMCaller:
+    def __init__(self, cache_path: str, model_name: str):
+        self.cache_path = cache_path
+        self.model_name = model_name
+        os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+        self.cache = {}
+        if os.path.exists(cache_path):
+            with open(cache_path, "r", encoding="utf-8") as f:
+                for line in f:
+                    try:
+                        kv = json.loads(line)
+                        self.cache[kv["k"]] = kv["v"]
+                    except Exception:
+                        continue
+
+    def _key(self, prompt: str) -> str:
+        h = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+        return f"{self.model_name}:{h}"
+
+    def call(self, prompt: str,
+             temperature: float,
+             top_p: float,
+             qps_delay: float = 0.8,
+             max_retries: int = 8,
+             initial_delay: float = 1.0,
+             max_delay: float = 30.0) -> str:
+        key = self._key(prompt)
+        if key in self.cache:
+            if qps_delay > 0:
+                time.sleep(qps_delay)
+            return self.cache[key]
+
+        delay = initial_delay
+        last_err = None
+        for _ in range(max_retries):
+            try:
+                resp = client.chat.completions.create(
+                    model=project_config.llm_model,
+                    messages=[{"role": "user", "content": prompt}],
+                    temperature=temperature,
+                    top_p=top_p,
+                    extra_body={"enable_thinking": False}
+                )
+                content = resp.choices[0].message.content
+                self.cache[key] = content
+                with open(self.cache_path, "a", encoding="utf-8") as f:
+                    f.write(json.dumps({"k": key, "v": content}, ensure_ascii=False) + "\n")
+                if qps_delay > 0:
+                    time.sleep(qps_delay)
+                return content
+            except Exception as e:
+                last_err = e
+                msg = str(e).lower()
+                if any(k in msg for k in ("429","rate limit","temporar","timeout","service")):
+                    wait = min(max_delay, delay * (1.5 + random.random()))
+                    time.sleep(wait)
+                    delay = max(delay * 2, wait)
+                    continue
+                break
+        raise last_err
+
+_llm = _LLMCaller(os.path.join(project_config.result_path, "llm_cache.jsonl"),
+                  project_config.llm_model).call
+
+# ==================== DB & 结果比较 ====================
+def _open_db(db_path: str) -> sqlite3.Connection:
+    assert os.path.exists(db_path), f"未找到数据库文件：{db_path}"
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
+    try: conn.execute("PRAGMA foreign_keys = ON;")
+    except Exception: pass
+    return conn
+
+def _is_select_like(sql: str) -> bool:
+    s = str(sql).lstrip().lower()
+    return s.startswith("select") or s.startswith("with")
+
+def _run_sql_rows(conn: sqlite3.Connection, sql: str) -> Tuple[bool, Any]:
+    if not isinstance(sql, str):
+        return False, {"error": "SQL 不是字符串"}
+    s = sql.strip().rstrip(";") + ";"
+    if not _is_select_like(s):
+        return False, {"error": "只支持执行 SELECT/WITH 查询"}
+    try:
+        cur = conn.cursor()
+        cur.execute(s)
+        rows = cur.fetchall()
+        cols = [d[0] for d in cur.description] if cur.description else []
+        result = [{cols[i]: row[i] for i in range(len(cols))} for row in rows]
+        return True, result
+    except Exception as e:
+        return False, {"error": f"{type(e).__name__}: {str(e)}"}
+
+def _normalize_scalar(v: Any) -> Any:
+    if v is None:
+        return None
+    if isinstance(v, (int, float)):
+        return round(float(v), 6)
+    s = str(v).strip()
+    if s.replace(".", "", 1).replace("-", "", 1).isdigit():
+        try:
+            return round(float(s), 6)
+        except Exception:
+            pass
+    return s
+
+def _canon_row_values_from_dictrow(row: Dict[str, Any]) -> Tuple[Any, ...]:
+    vals = [_normalize_scalar(v) for v in row.values()]
+    return tuple(sorted(vals, key=lambda x: (str(type(x)), x)))
+
+def _canon_multiset(rows: List[Dict[str, Any]]) -> Dict[Tuple[Any, ...], int]:
+    counter: Dict[Tuple[Any, ...], int] = {}
+    for r in rows:
+        key = _canon_row_values_from_dictrow(r)
+        counter[key] = counter.get(key, 0) + 1
+    return counter
+
+# ==================== 数据加载 & 划分 ====================
+def _hash_to_float(s: str) -> float:
+    h = hashlib.md5(s.encode("utf-8")).hexdigest()
+    return int(h[:8], 16) / 0xFFFFFFFF
+
+def _load_samples_with_result(path: str) -> List[Dict[str, Any]]:
+    arr = []
+    with open(path, "r", encoding="utf-8") as f:
+        for line in f:
+            if line.strip():
+                try:
+                    arr.append(json.loads(line))
+                except Exception:
+                    pass
+    return arr
+
+# ==================== 生成 SQL（few-shot + schema linking + 空/NULL refine） ====================
+def generate_sql_for_question(question: str,
+                              train_samples: List[Dict[str, Any]],
+                              schema_meta: Dict[str, Any],
+                              alias_map: Dict[str, List[str]]) -> str:
+    # 语义 few-shot：从 train 里挑
+    retriever = FewShotRetriever(project_config)
+    retriever.build(train_samples)
+    shots = retriever.top_k(question, k=getattr(project_config, "few_shot_k", 4))
+    fewshot_text = few_shot_block(shots)
+
+    # schema linking + 先验
+    schema_sel  = select_relevant_schema(question, schema_meta, alias_map,
+                                         top_n=getattr(project_config, "max_schema_tables", 6))
+    schema_text = compact_schema_text(schema_sel)
+    prior_text  = prior_info_text(schema_sel, alias_map, alias_top=getattr(project_config, "show_alias_top", 30))
+
+    # 首轮生成
+    prompt = build_prompt_v2(schema_text, prior_text, fewshot_text, question)
+    raw = _llm(prompt, project_config.temperature, project_config.top_p)
+    sql = process_sql_answer(raw)
+
+    # 探测执行：错误 or 空/全 NULL -> refine
+    ok, info, _, rows, _ = try_execute_sql_probe(project_config.db_sqlite_url, sql, project_config.limit_rows_for_check)
+    if ok:
+        need_fix, reason = inspect_empty_or_all_null(rows)
+        if not need_fix:
+            return sql
+        err = "执行成功但结果为空" if reason == "EMPTY" else "执行成功但结果全为 NULL"
+        prev = sql
+    else:
+        prev, err = sql, info
+
+    refine_prompt = build_refine_prompt(prev, err + (f"（{info}）" if ok else ""), question, schema_text, prior_text)
+    raw2 = _llm(refine_prompt, project_config.temperature, project_config.top_p)
+    sql2 = process_sql_answer(raw2)
+    return sql2
+
+# ==================== 主流程 ====================
+def main():
+    os.makedirs(project_config.result_path, exist_ok=True)
+    samples_path = os.path.join(project_config.data_path, "samples_with_result.jsonl")
+    report_path  = os.path.join(project_config.result_path, "eval_report.txt")
+
+    if not os.path.exists(samples_path):
+        raise FileNotFoundError(f"未找到 {samples_path}，请先运行 run_samples_sql.py 生成")
+
+    # 读取样本
+    samples_wr = _load_samples_with_result(samples_path)
+    if not samples_wr:
+        print("samples_with_result.jsonl 为空")
+        return
+
+    # 按 question 哈希稳定划分
+    TRAIN_RATIO = 0.8
+    train_wr, test_wr = [], []
+    for rec in samples_wr:
+        q = str(rec.get("question", ""))
+        (train_wr if _hash_to_float(q) < TRAIN_RATIO else test_wr).append(rec)
+
+    # 构建 train few-shot 样本（只保留 question/sql）
+    train_samples = []
+    for r in train_wr:
+        q = r.get("question"); s = r.get("sql")
+        if q and s:
+            train_samples.append({"question": q, "sql": s})
+
+    # 预取 schema/先验
+    schema_meta = extract_sqlite_schema(project_config.db_sqlite_url)
+    alias_map   = read_alias_from_excel(project_config.schema_excel_path)
+
+    # 打开 DB
+    conn = _open_db(project_config.db_sqlite_url)
+
+    total, hit = 0, 0
+    syntax_ok = 0
+    lines_out: List[str] = []
+
+    for rec in test_wr:
+        question = rec.get("question")
+        level    = rec.get("level")
+        gt       = rec.get("result")  # list 或 {"error":...}
+
+        total += 1
+
+        # 生成 SQL & 执行
+        sql_pred = generate_sql_for_question(question, train_samples, schema_meta, alias_map)
+        ok, pred = _run_sql_rows(conn, sql_pred)
+        if ok:
+            syntax_ok += 1
+
+        # 仅当两边都是 list 时比较“数据值多重集合”
+        if isinstance(gt, list) and ok and isinstance(pred, list):
+            ms_gt   = _canon_multiset(gt)
+            ms_pred = _canon_multiset(pred)
+            matched = (ms_gt == ms_pred)
+        else:
+            matched = False
+
+        # —— 仅打印所需信息（含 question 与 level） —— #
+        print(f"Question: {question}")
+        print(f"Level: {level}")
+        print(f"GT: {json.dumps(gt, ensure_ascii=False)}")
+        print(f"PRED: {json.dumps(pred if isinstance(pred, list) else pred, ensure_ascii=False)}")
+        print(f"MATCH: {matched}\n")
+
+        lines_out.append(f"Question: {question}")
+        lines_out.append(f"Level: {level}")
+        lines_out.append(f"GT: {json.dumps(gt, ensure_ascii=False)}")
+        lines_out.append(f"PRED: {json.dumps(pred if isinstance(pred, list) else pred, ensure_ascii=False)}")
+        lines_out.append(f"MATCH: {matched}\n")
+
+        if matched:
+            hit += 1
+
+    conn.close()
+
+    acc = (hit / total) if total else 0.0
+    syn = (syntax_ok / total) if total else 0.0
+    summary1 = f"Accuracy = {hit}/{total} = {acc:.4f}"
+    summary2 = f"Syntax Correctness = {syntax_ok}/{total} = {syn:.4f}"
+    print(summary1)
+    print(summary2)
+    with open(report_path, "w", encoding="utf-8") as fout:
+        fout.write("\n".join(lines_out) + "\n" + summary1 + "\n" + summary2 + "\n")
+
+if __name__ == "__main__":
+    main()
