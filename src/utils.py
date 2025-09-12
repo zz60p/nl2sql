@@ -389,7 +389,8 @@ def build_prompt_v2(schema_text: str, prior_text: str, fewshot: str, question: s
         "2) 列名/表名必须来自给定 schema；需要连接时请使用外键提示；\n"
         "3) 若题意含聚合/去重/排序/过滤，请在 SQL 中显式体现；\n"
         "4) 若题意不要求修改数据，禁止使用写操作（INSERT/UPDATE/DELETE）；\n"
-        "5) 仅允许一条 SELECT 语句；"
+        "5) 仅允许一条 SELECT 语句；\n"
+        "6) 浮点数值至少保留两位小数。率值要求以百分号为单位，即比值是0.9876的时候，需要改为98.76 "
     )
     blocks = [
         "你是一个严格的 Text-to-SQL 助手。根据给定的数据库结构与示例，生成可在 SQLite 直接执行的 SQL。",
