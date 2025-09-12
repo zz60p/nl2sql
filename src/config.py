@@ -12,9 +12,9 @@ def _find_project_root() -> str:
 
 class Config:
     # —— 模型 —— #
-    llm_model = "qwen3-8b"
+    llm_model = "qwen3-235b-a22b"
     # 官方提供的文本向量模型（名称以赛方公告为准，可能是 "qwen3-embedder" 或类似）
-    embedding_model = "Qwen/Qwen3-Embedding-4B"
+    embedding_model = "Qwen/Qwen3-Embedding-8B"
     reranker_model = ""
 
     # —— 路径 —— #
@@ -39,7 +39,7 @@ class Config:
     max_schema_tables = 16
     refinement_rounds = 5
     limit_rows_for_check = 3
-    temperature = 0.3
+    temperature = 0.5
     top_p = 0.7
 
     # —— 日志 —— #

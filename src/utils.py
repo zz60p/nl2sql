@@ -1,14 +1,34 @@
 # -*- coding: utf-8 -*-
-import os, re, json, math, sqlite3, hashlib, time, random
+"""
+utils.py
+统一使用 config.project_config 的配置项（模型名、缓存路径、检索参数等），
+不再在本文件中写死默认值。
+"""
+
+import os
+import re
+import json
+import math
+import time
+import random
+import sqlite3
+import hashlib
 from typing import List, Dict, Tuple, Any, Optional
-import pandas as pd
+
 import numpy as np
+import pandas as pd
 from langchain.prompts import ChatPromptTemplate
 
-# ===================== 基础配置安全获取 =====================
+# ===================== 配置 =====================
 try:
+    # 要求 config.py 中定义 project_config，并包含下述字段：
+    # llm_model, embedding_model, embedding_cache_path, few_shot_k,
+    # use_hybrid_retrieval, retrieval_hybrid_alpha, embedding_batch_size,
+    # max_schema_tables, refinement_rounds, limit_rows_for_check,
+    # temperature, top_p, schema_excel_path, db_sqlite_url, show_alias_top
     from config import project_config
 except Exception:
+    # 兜底：仅用于防止导入失败时崩溃；实际工程应保证 config 可用
     class _Cfg:
         llm_model = "qwen3-8b"
         embedding_model = "Qwen/Qwen3-Embedding-0.6B"
@@ -25,10 +45,7 @@ except Exception:
         schema_excel_path = os.path.join("data", "表结构.xlsx")
         db_sqlite_url = os.path.join("data", "data.db")
         show_alias_top = 30
-
-
     project_config = _Cfg()
-
 
 # ===================== 旧接口兼容（保留） =====================
 def create_sql_template():
@@ -39,7 +56,6 @@ def create_sql_template():
         "问题：{q}\n"
         "SQLite语句：\n"
     )
-
 
 def process_sql_answer(answer: str) -> str:
     """清洗模型输出，仅保留一条以分号结尾的 SELECT 语句。"""
@@ -54,12 +70,10 @@ def process_sql_answer(answer: str) -> str:
         s += ";"
     return s
 
-
 # ===================== 轻量分词/IDF =====================
 def _tokenize(s: str) -> List[str]:
     s = re.sub(r"[^\w\u4e00-\u9fa5]+", " ", str(s).lower())
     return [t for t in s.split() if t]
-
 
 def _idf(all_docs_tokens: List[List[str]]) -> Dict[str, float]:
     N = len(all_docs_tokens)
@@ -69,21 +83,18 @@ def _idf(all_docs_tokens: List[List[str]]) -> Dict[str, float]:
             df[w] = df.get(w, 0) + 1
     return {w: math.log((N + 1) / (c + 0.5)) for w, c in df.items()}
 
-
 def _sim_idf_overlap(q_toks: List[str], d_toks: List[str], idf: Dict[str, float]) -> float:
     return sum(idf.get(w, 0.0) for w in (set(q_toks) & set(d_toks)))
 
-
 # ===================== 嵌入：缓存 + 退避重试 =====================
 try:
+    # model/ai_loader.py 应暴露 embed_client（与对话同 base_url：/llm/v1；端点 POST /llm/v1/embeddings）
     from model.ai_loader import embed_client
 except Exception:
     embed_client = None  # 允许缺省，运行到用到时再报错/回退
 
-
 class _EmbedCache:
     """简单 JSONL 缓存：key= model:sha256(text) -> 向量(list[float])"""
-
     def __init__(self, path: str, model_name: str):
         self.path = path
         self.model = model_name
@@ -113,24 +124,22 @@ class _EmbedCache:
         with open(self.path, "a", encoding="utf-8") as f:
             f.write(json.dumps({"k": k, "v": vec}) + "\n")
 
-
 def _l2_normalize(mat: np.ndarray) -> np.ndarray:
     n = np.linalg.norm(mat, axis=1, keepdims=True) + 1e-12
     return mat / n
 
-
 def _cosine(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return a @ b / (np.linalg.norm(b) + 1e-12)
 
-
 def _embed_texts(texts: List[str],
                  model_name: str,
-                 batch_size: int = 64,
-                 cache: Optional[_EmbedCache] = None,
+                 batch_size: int,
+                 cache: Optional[_EmbedCache],
                  max_retries: int = 6,
                  base_sleep: float = 0.8) -> np.ndarray:
     """
     批量生成文本向量（官方 /llm/v1/embeddings），带缓存 + 指数退避。失败抛异常给上层回退到 IDF。
+    所有参数（模型名/批大小/缓存路径）均由 config 提供。
     """
     if embed_client is None:
         raise RuntimeError("embed_client 未初始化")
@@ -149,7 +158,7 @@ def _embed_texts(texts: List[str],
 
     # 若全命中缓存
     if not to_query:
-        return np.stack(vecs, axis=0)
+        return np.stack(vecs, axis=0) if vecs else np.zeros((0, 0), dtype="float32")
 
     # 调接口补齐（带重试）
     last_err = None
@@ -190,8 +199,7 @@ def _embed_texts(texts: List[str],
             vecs[i] = np.zeros((max_dim,), dtype="float32")
     return np.stack(vecs, axis=0)
 
-
-# ===================== Few-shot 语义检索（混合） =====================
+# ===================== Few-shot 语义检索（全部从 config 取参） =====================
 class FewShotRetriever:
     """
     用法：
@@ -199,15 +207,16 @@ class FewShotRetriever:
         r.build(samples)  # samples: list[{question, sql, ...}]
         shots = r.top_k(question, k=project_config.few_shot_k)  # 每条含 _score
     """
-
     def __init__(self, cfg):
         self.cfg = cfg
         self.samples: List[Dict[str, Any]] = []
         self.sample_vec: Optional[np.ndarray] = None
         self._tok_samples: List[List[str]] = []
         self._idf: Dict[str, float] = {}
-        self.cache = _EmbedCache(getattr(cfg, "embedding_cache_path", os.path.join("result", "embed_cache.jsonl")),
-                                 getattr(cfg, "embedding_model", "Qwen/Qwen3-Embedding-0.6B"))
+        # —— 由 config 提供 —— #
+        self._embed_model = cfg.embedding_model
+        self._embed_bs = cfg.embedding_batch_size
+        self._cache = _EmbedCache(cfg.embedding_cache_path, cfg.embedding_model)
 
     def build(self, samples: List[Dict[str, Any]]):
         self.samples = [s for s in samples if "question" in s and "sql" in s]
@@ -215,10 +224,10 @@ class FewShotRetriever:
         try:
             texts = [str(s["question"]) for s in self.samples]
             mat = _embed_texts(
-                texts,
-                getattr(self.cfg, "embedding_model", "Qwen/Qwen3-Embedding-0.6B"),
-                getattr(self.cfg, "embedding_batch_size", 64),
-                self.cache
+                texts=texts,
+                model_name=self._embed_model,
+                batch_size=self._embed_bs,
+                cache=self._cache
             )
             self.sample_vec = _l2_normalize(mat.astype("float32"))
         except Exception as e:
@@ -238,8 +247,12 @@ class FewShotRetriever:
         if self.sample_vec is None:
             return None
         try:
-            qv = _embed_texts([q], getattr(self.cfg, "embedding_model", "Qwen/Qwen3-Embedding-0.6B"),
-                              1, self.cache)[0]
+            qv = _embed_texts(
+                texts=[q],
+                model_name=self._embed_model,
+                batch_size=1,
+                cache=self._cache
+            )[0]
             qv = qv / (np.linalg.norm(qv) + 1e-12)
             cos = self.sample_vec @ qv  # [-1,1]
             return (cos + 1.0) / 2.0
@@ -247,15 +260,15 @@ class FewShotRetriever:
             print("查询向量失败，回退到 IDF：", e)
             return None
 
-    def top_k(self, question: str, k: int = 4) -> List[Dict[str, Any]]:
+    def top_k(self, question: str, k: int) -> List[Dict[str, Any]]:
         if not self.samples or k <= 0:
             return []
         idf_s = self._idf_scores(question)
         sem_s = self._semantic_scores(question)
-        if sem_s is None or not getattr(self.cfg, "use_hybrid_retrieval", True):
+        if sem_s is None or not self.cfg.use_hybrid_retrieval:
             fused = idf_s
         else:
-            a = float(getattr(self.cfg, "retrieval_hybrid_alpha", 0.8))
+            a = float(self.cfg.retrieval_hybrid_alpha)
             fused = a * sem_s + (1.0 - a) * idf_s
         order = np.argsort(-fused)[:k]
         out = []
@@ -264,7 +277,6 @@ class FewShotRetriever:
             item["_score"] = float(fused[idx])
             out.append(item)
         return out
-
 
 def few_shot_block(examples: List[Dict[str, Any]]) -> str:
     if not examples:
@@ -276,7 +288,6 @@ def few_shot_block(examples: List[Dict[str, Any]]) -> str:
         sc = ex.get("_score", 0.0)
         lines.append(f"【示例{i} | score={sc:.3f}】\n问题: {q}\nSQL: {sql}\n")
     return "\n".join(lines)
-
 
 # ===================== Schema & 先验 =====================
 def extract_sqlite_schema(db_path: str) -> Dict[str, Dict[str, Any]]:
@@ -295,7 +306,6 @@ def extract_sqlite_schema(db_path: str) -> Dict[str, Dict[str, Any]]:
     conn.close()
     return meta
 
-
 def read_alias_from_excel(excel_path: str) -> Dict[str, List[str]]:
     alias: Dict[str, List[str]] = {}
     try:
@@ -303,9 +313,9 @@ def read_alias_from_excel(excel_path: str) -> Dict[str, List[str]]:
     except Exception:
         return alias
     cols = [c.lower() for c in df.columns]
-    it = next((i for i, c in enumerate(cols) if c in ("table", "表", "表名", "table_name")), None)
-    ic = next((i for i, c in enumerate(cols) if c in ("column", "字段", "字段名", "列", "col", "column_name")), None)
-    ia = next((i for i, c in enumerate(cols) if c in ("别名", "业务别名", "描述", "说明", "comment", "remark")), None)
+    it = next((i for i,c in enumerate(cols) if c in ("table","表","表名","table_name")), None)
+    ic = next((i for i,c in enumerate(cols) if c in ("column","字段","字段名","列","col","column_name")), None)
+    ia = next((i for i,c in enumerate(cols) if c in ("别名","业务别名","描述","说明","comment","remark")), None)
     if it is None or ic is None:
         return alias
     for _, row in df.iterrows():
@@ -317,11 +327,10 @@ def read_alias_from_excel(excel_path: str) -> Dict[str, List[str]]:
         vals: List[str] = []
         if ia is not None:
             raw = str(row[df.columns[ia]]).strip()
-            if raw and raw.lower() not in ("nan", "none"):
+            if raw and raw.lower() not in ("nan","none"):
                 vals = [w for w in _tokenize(raw) if w]
         alias[key] = list(set(vals))
     return alias
-
 
 def _table_score(question_tokens: List[str], table: str, cols: List[Tuple], alias: Dict[str, List[str]]) -> float:
     names = [table] + [c[0] for c in cols]
@@ -332,7 +341,6 @@ def _table_score(question_tokens: List[str], table: str, cols: List[Tuple], alia
         words |= set(alias.get(f"{table}.{c[0]}", []))
     inter = set(question_tokens) & words
     return len(inter) / math.log(len(cols) + 2)
-
 
 def select_relevant_schema(question: str,
                            schema_meta: Dict[str, Any],
@@ -346,7 +354,6 @@ def select_relevant_schema(question: str,
     scored.sort(key=lambda x: x[0], reverse=True)
     return {t: schema_meta[t] for _, t in scored[:max(1, top_n)]}
 
-
 def compact_schema_text(schema_sel: Dict[str, Any]) -> str:
     lines = []
     for t, info in schema_sel.items():
@@ -354,8 +361,7 @@ def compact_schema_text(schema_sel: Dict[str, Any]) -> str:
         lines.append(f"TABLE {t}({cols})")
     return "\n".join(lines)
 
-
-def prior_info_text(schema_sel: Dict[str, Any], alias: Dict[str, List[str]], alias_top: int = 30) -> str:
+def prior_info_text(schema_sel: Dict[str, Any], alias: Dict[str, List[str]], alias_top: int) -> str:
     fk_lines = []
     for t, info in schema_sel.items():
         for (from_col, to_table, to_col) in info["fks"]:
@@ -367,7 +373,7 @@ def prior_info_text(schema_sel: Dict[str, Any], alias: Dict[str, List[str]], ali
             if alias.get(k):
                 alias_lines.append(f"{k} ≈ {', '.join(sorted(set(alias[k])))}")
     if alias_top and len(alias_lines) > alias_top:
-        alias_lines = alias_lines[:alias_top] + [f"...（其余 {len(alias_lines) - alias_top} 条省略）"]
+        alias_lines = alias_lines[:alias_top] + [f"...（其余 {len(alias_lines)-alias_top} 条省略）"]
     txt = ""
     if fk_lines:
         txt += "外键关系：\n" + "\n".join(fk_lines) + "\n"
@@ -375,8 +381,7 @@ def prior_info_text(schema_sel: Dict[str, Any], alias: Dict[str, List[str]], ali
         txt += "业务别名/字段含义提示：\n" + "\n".join(alias_lines) + "\n"
     return txt.strip()
 
-
-# ===================== Prompt & 自纠错 =====================
+# ===================== Prompt & 本地执行/探测/自纠错 =====================
 def build_prompt_v2(schema_text: str, prior_text: str, fewshot: str, question: str) -> str:
     rules = (
         "【生成规则】\n"
@@ -398,7 +403,6 @@ def build_prompt_v2(schema_text: str, prior_text: str, fewshot: str, question: s
     blocks.append(f"【问题】\n{question}\n【输出】\n仅给出 SQL：")
     return "\n\n".join(blocks)
 
-
 def _attach_limit(sql: str, limit_n: int) -> str:
     s = sql.strip().rstrip(";")
     if re.match(r"^\s*select\b", s, flags=re.I):
@@ -408,8 +412,7 @@ def _attach_limit(sql: str, limit_n: int) -> str:
         return s
     return sql if sql.endswith(";") else sql + ";"
 
-
-def try_execute_sql_debug(db_path: str, sql: str, limit_n: int = 3) -> Tuple[bool, str, str]:
+def try_execute_sql_debug(db_path: str, sql: str, limit_n: int) -> Tuple[bool, str, str]:
     """返回 (是否成功, 结果形状/错误文本, trial_sql)。"""
     trial = _attach_limit(sql, limit_n)
     try:
@@ -424,10 +427,7 @@ def try_execute_sql_debug(db_path: str, sql: str, limit_n: int = 3) -> Tuple[boo
     except Exception as e:
         return False, f"{type(e).__name__}: {str(e)}", trial
 
-
-# —— 新增：执行探测（拿到样例行，便于判断“空/全 NULL”） —— #
-def try_execute_sql_probe(db_path: str, sql: str, limit_n: int = 5) -> Tuple[
-    bool, str, str, List[Tuple[Any, ...]], List[str]]:
+def try_execute_sql_probe(db_path: str, sql: str, limit_n: int) -> Tuple[bool, str, str, List[Tuple[Any,...]], List[str]]:
     """
     返回：
       ok: bool
@@ -449,8 +449,7 @@ def try_execute_sql_probe(db_path: str, sql: str, limit_n: int = 5) -> Tuple[
     except Exception as e:
         return False, f"{type(e).__name__}: {str(e)}", trial, [], []
 
-
-def inspect_empty_or_all_null(rows: List[Tuple[Any, ...]]) -> Tuple[bool, str]:
+def inspect_empty_or_all_null(rows: List[Tuple[Any,...]]) -> Tuple[bool, str]:
     """
     判断结果是否“空”或“全为 NULL”：
       - 空：len(rows) == 0
@@ -467,7 +466,6 @@ def inspect_empty_or_all_null(rows: List[Tuple[Any, ...]]) -> Tuple[bool, str]:
     if all_null:
         return True, "ALL_NULL"
     return False, ""
-
 
 def build_refine_prompt(previous_sql: str,
                         error_or_shape: str,

@@ -1,20 +1,36 @@
 # -*- coding: utf-8 -*-
 """
-从 result/samples_with_result.jsonl 划分 train/test：
-- train 用作 few-shot（question+sql）
-- test 只用 question 生成 SQL，执行得到 pred_result
-比较 pred_result 与 GT result（仅“数据值”，忽略列名/顺序/行顺序）
-对每条 test 仅打印：
-Question: ...
-Level: ...
-GT: [...]
-PRED: [...]
-MATCH: True/False
-末尾输出：
-- Accuracy（匹配率）
-- Syntax Correctness（语法正确率：能否成功执行）
+评测流程（分层抽样 + 可配置随机种子 + 错误日志增强）
+
+输入：result/samples_with_result.jsonl（由 run_samples_sql.py 生成）
+划分：按 level 分层抽样；默认 seed=None => 每次随机不同；可用 --seed 或环境变量 EVAL_SEED 指定
+评测：few-shot（train）+ schema linking + 轻量 refine（含空/NULL 场景）生成 SQL 并执行
+逐条打印：
+  Question: ...
+  Level: ...
+  GT: [...]
+  PRED: [...]
+  MATCH: True/False
+  （当 MATCH=False 时，额外打印）
+  ORIG_SQL: <样本自带SQL>
+  PRED_SQL: <生成SQL>
+
+汇总：
+  Accuracy = 命中/总数
+  Syntax Correctness = 可执行/总数
+
+输出文件：
+  result/eval_report.txt          # 全量逐条记录 + 指标 + split seed
+  result/eval_mismatches.txt      # 仅未匹配条目的关键信息（含 ORIG_SQL/PRED_SQL）
 """
-import os, sys, json, hashlib, sqlite3, random, time
+import os
+import sys
+import json
+import argparse
+import hashlib
+import sqlite3
+import random
+import time
 from typing import List, Dict, Any, Tuple
 
 # -------- 导入兜底 --------
@@ -153,11 +169,7 @@ def _canon_multiset(rows: List[Dict[str, Any]]) -> Dict[Tuple[Any, ...], int]:
         counter[key] = counter.get(key, 0) + 1
     return counter
 
-# ==================== 数据加载 & 划分 ====================
-def _hash_to_float(s: str) -> float:
-    h = hashlib.md5(s.encode("utf-8")).hexdigest()
-    return int(h[:8], 16) / 0xFFFFFFFF
-
+# ==================== 数据加载 & 分层抽样（随机种子） ====================
 def _load_samples_with_result(path: str) -> List[Dict[str, Any]]:
     arr = []
     with open(path, "r", encoding="utf-8") as f:
@@ -169,14 +181,38 @@ def _load_samples_with_result(path: str) -> List[Dict[str, Any]]:
                     pass
     return arr
 
+def stratified_split_by_level(records: List[Dict[str, Any]],
+                              train_ratio: float = 0.7,
+                              rng: random.Random = None):
+    """
+    按 level 分层划分：
+      - 每个 level 内做独立洗牌（使用传入的 rng）
+      - 前 train_ratio 进入 train，其余进入 test
+    若记录缺少 level，归入 'UNKNOWN' 组。
+    """
+    buckets: Dict[str, List[Dict[str, Any]]] = {}
+    for r in records:
+        lvl = str(r.get("level", "UNKNOWN"))
+        buckets.setdefault(lvl, []).append(r)
+
+    if rng is None:
+        rng = random.Random()
+
+    train, test = [], []
+    for lvl, arr in buckets.items():
+        arr_copy = arr[:]               # 不改原数组
+        rng.shuffle(arr_copy)           # 随机洗牌（受 seed 控制）
+        k = int(len(arr_copy) * train_ratio)
+        train.extend(arr_copy[:k])
+        test.extend(arr_copy[k:])
+    return train, test
+
 # ==================== 生成 SQL（few-shot + schema linking + 空/NULL refine） ====================
 def generate_sql_for_question(question: str,
-                              train_samples: List[Dict[str, Any]],
+                              retriever: FewShotRetriever,
                               schema_meta: Dict[str, Any],
                               alias_map: Dict[str, List[str]]) -> str:
-    # 语义 few-shot：从 train 里挑
-    retriever = FewShotRetriever(project_config)
-    retriever.build(train_samples)
+    # few-shot（直接用已构建好的 retriever）
     shots = retriever.top_k(question, k=getattr(project_config, "few_shot_k", 4))
     fewshot_text = few_shot_block(shots)
 
@@ -208,10 +244,31 @@ def generate_sql_for_question(question: str,
     return sql2
 
 # ==================== 主流程 ====================
+def _resolve_seed(cli_seed: int | None) -> int | None:
+    """
+    解析最终 seed：
+      优先 CLI --seed，其次环境变量 EVAL_SEED；两者都没有则返回 None（表示每次随机）。
+    """
+    if cli_seed is not None:
+        return int(cli_seed)
+    env = os.getenv("EVAL_SEED", "").strip()
+    if env:
+        try:
+            return int(env)
+        except Exception:
+            pass
+    return None  # None => 非固定
+
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--train_ratio", type=float, default=0.7, help="训练集比例（按 level 分层后切分）")
+    parser.add_argument("--seed", type=int, default=None, help="随机种子；默认不固定（每次不同）")
+    args = parser.parse_args()
+
     os.makedirs(project_config.result_path, exist_ok=True)
-    samples_path = os.path.join(project_config.data_path, "samples_with_result.jsonl")
-    report_path  = os.path.join(project_config.result_path, "eval_report.txt")
+    samples_path   = os.path.join(project_config.data_path, "samples_with_result.jsonl")
+    report_path    = os.path.join(project_config.result_path, "eval_report.txt")
+    mismatch_path  = os.path.join(project_config.result_path, "eval_mismatches.txt")
 
     if not os.path.exists(samples_path):
         raise FileNotFoundError(f"未找到 {samples_path}，请先运行 run_samples_sql.py 生成")
@@ -222,19 +279,23 @@ def main():
         print("samples_with_result.jsonl 为空")
         return
 
-    # 按 question 哈希稳定划分
-    TRAIN_RATIO = 0.8
-    train_wr, test_wr = [], []
-    for rec in samples_wr:
-        q = str(rec.get("question", ""))
-        (train_wr if _hash_to_float(q) < TRAIN_RATIO else test_wr).append(rec)
+    # ===== 分层抽样：按 level + 随机洗牌（seed 可控） =====
+    seed = _resolve_seed(args.seed)
+    rng = random.Random(seed if seed is not None else time.time_ns())
+    train_wr, test_wr = stratified_split_by_level(samples_wr, train_ratio=args.train_ratio, rng=rng)
+    split_info = f"Split seed: {seed if seed is not None else 'RANDOM'}  (train_ratio={args.train_ratio})"
+    print(split_info)
 
-    # 构建 train few-shot 样本（只保留 question/sql）
+    # 构建 train few-shot 样本（仅保留 question/sql）
     train_samples = []
     for r in train_wr:
         q = r.get("question"); s = r.get("sql")
         if q and s:
             train_samples.append({"question": q, "sql": s})
+
+    # Few-shot 检索器（一次构建，反复查询）
+    retriever = FewShotRetriever(project_config)
+    retriever.build(train_samples)
 
     # 预取 schema/先验
     schema_meta = extract_sqlite_schema(project_config.db_sqlite_url)
@@ -245,17 +306,21 @@ def main():
 
     total, hit = 0, 0
     syntax_ok = 0
-    lines_out: List[str] = []
+    lines_out: List[str] = [split_info, ""]
+
+    mismatches: List[str] = []
 
     for rec in test_wr:
+        rid      = rec.get("id")
         question = rec.get("question")
         level    = rec.get("level")
-        gt       = rec.get("result")  # list 或 {"error":...}
+        gt       = rec.get("result")   # list 或 {"error":...}
+        orig_sql = rec.get("sql")      # 样本自带 SQL（产生 GT）
 
         total += 1
 
         # 生成 SQL & 执行
-        sql_pred = generate_sql_for_question(question, train_samples, schema_meta, alias_map)
+        sql_pred = generate_sql_for_question(question, retriever, schema_meta, alias_map)
         ok, pred = _run_sql_rows(conn, sql_pred)
         if ok:
             syntax_ok += 1
@@ -268,18 +333,42 @@ def main():
         else:
             matched = False
 
-        # —— 仅打印所需信息（含 question 与 level） —— #
+        # —— 每条打印（含 question 与 level） —— #
         print(f"Question: {question}")
         print(f"Level: {level}")
         print(f"GT: {json.dumps(gt, ensure_ascii=False)}")
         print(f"PRED: {json.dumps(pred if isinstance(pred, list) else pred, ensure_ascii=False)}")
-        print(f"MATCH: {matched}\n")
+        print(f"MATCH: {matched}")
+        if not matched:
+            print(f"ORIG_SQL: {orig_sql}")
+            print(f"PRED_SQL: {sql_pred}")
+        print()  # 空行
 
+        # 写入总报告
         lines_out.append(f"Question: {question}")
         lines_out.append(f"Level: {level}")
         lines_out.append(f"GT: {json.dumps(gt, ensure_ascii=False)}")
         lines_out.append(f"PRED: {json.dumps(pred if isinstance(pred, list) else pred, ensure_ascii=False)}")
-        lines_out.append(f"MATCH: {matched}\n")
+        lines_out.append(f"MATCH: {matched}")
+        if not matched:
+            lines_out.append(f"ORIG_SQL: {orig_sql}")
+            lines_out.append(f"PRED_SQL: {sql_pred}")
+        lines_out.append("")
+
+        # 写入未匹配专用文件
+        if not matched:
+            mismatches.append(
+                "\n".join([
+                    f"id: {rid}",
+                    f"level: {level}",
+                    f"question: {question}",
+                    f"ORIG_SQL: {orig_sql}",
+                    f"PRED_SQL: {sql_pred}",
+                    f"GT: {json.dumps(gt, ensure_ascii=False)}",
+                    f"PRED: {json.dumps(pred if isinstance(pred, list) else pred, ensure_ascii=False)}",
+                    "-"*60
+                ])
+            )
 
         if matched:
             hit += 1
@@ -292,8 +381,17 @@ def main():
     summary2 = f"Syntax Correctness = {syntax_ok}/{total} = {syn:.4f}"
     print(summary1)
     print(summary2)
+
+    # 写报告
     with open(report_path, "w", encoding="utf-8") as fout:
-        fout.write("\n".join(lines_out) + "\n" + summary1 + "\n" + summary2 + "\n")
+        fout.write("\n".join(lines_out) + "\n" + summary1 + "\n" + summary2 + "\n" + split_info + "\n")
+
+    if mismatches:
+        with open(mismatch_path, "w", encoding="utf-8") as fm:
+            fm.write("\n".join(mismatches) + "\n" + split_info + "\n")
+    else:
+        with open(mismatch_path, "w", encoding="utf-8") as fm:
+            fm.write("All matched.\n" + split_info + "\n")
 
 if __name__ == "__main__":
     main()
