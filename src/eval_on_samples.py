@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-评测流程（分层抽样 + 可配置随机种子 + 错误日志增强）
+评测流程（分层抽样 + 可配置随机种子 + 错误日志增强 + 分级准确率）
 
 输入：result/samples_with_result.jsonl（由 run_samples_sql.py 生成）
 划分：按 level 分层抽样；默认 seed=None => 每次随机不同；可用 --seed 或环境变量 EVAL_SEED 指定
@@ -18,9 +18,10 @@
 汇总：
   Accuracy = 命中/总数
   Syntax Correctness = 可执行/总数
+  Per-level Accuracy（每个 level 的正确率）
 
 输出文件：
-  result/eval_report.txt          # 全量逐条记录 + 指标 + split seed
+  result/eval_report.txt          # 全量逐条记录 + 指标 + split seed + 分级准确率
   result/eval_mismatches.txt      # 仅未匹配条目的关键信息（含 ORIG_SQL/PRED_SQL）
 """
 import os
@@ -200,8 +201,8 @@ def stratified_split_by_level(records: List[Dict[str, Any]],
 
     train, test = [], []
     for lvl, arr in buckets.items():
-        arr_copy = arr[:]               # 不改原数组
-        rng.shuffle(arr_copy)           # 随机洗牌（受 seed 控制）
+        arr_copy = arr[:]
+        rng.shuffle(arr_copy)
         k = int(len(arr_copy) * train_ratio)
         train.extend(arr_copy[:k])
         test.extend(arr_copy[k:])
@@ -306,24 +307,28 @@ def main():
 
     total, hit = 0, 0
     syntax_ok = 0
+    # —— 分级统计 —— #
+    level_stats: Dict[str, Dict[str, int]] = {}   # {level: {"total":X, "hit":Y, "syntax_ok":Z}}
     lines_out: List[str] = [split_info, ""]
-
     mismatches: List[str] = []
 
     for rec in test_wr:
         rid      = rec.get("id")
         question = rec.get("question")
-        level    = rec.get("level")
+        level    = str(rec.get("level", "UNKNOWN"))
         gt       = rec.get("result")   # list 或 {"error":...}
         orig_sql = rec.get("sql")      # 样本自带 SQL（产生 GT）
 
         total += 1
+        level_stats.setdefault(level, {"total": 0, "hit": 0, "syntax_ok": 0})
+        level_stats[level]["total"] += 1
 
         # 生成 SQL & 执行
         sql_pred = generate_sql_for_question(question, retriever, schema_meta, alias_map)
         ok, pred = _run_sql_rows(conn, sql_pred)
         if ok:
             syntax_ok += 1
+            level_stats[level]["syntax_ok"] += 1
 
         # 仅当两边都是 list 时比较“数据值多重集合”
         if isinstance(gt, list) and ok and isinstance(pred, list):
@@ -369,12 +374,13 @@ def main():
                     "-"*60
                 ])
             )
-
-        if matched:
+        else:
             hit += 1
+            level_stats[level]["hit"] += 1
 
     conn.close()
 
+    # —— 总体指标 —— #
     acc = (hit / total) if total else 0.0
     syn = (syntax_ok / total) if total else 0.0
     summary1 = f"Accuracy = {hit}/{total} = {acc:.4f}"
@@ -382,9 +388,19 @@ def main():
     print(summary1)
     print(summary2)
 
+    # —— 各 level 正确率 —— #
+    per_level_lines = ["Per-level Accuracy:"]
+    for lvl in sorted(level_stats.keys()):
+        lt = level_stats[lvl]["total"]
+        lh = level_stats[lvl]["hit"]
+        acc_l = (lh / lt) if lt else 0.0
+        per_level_lines.append(f"  - Level={lvl}: {lh}/{lt} = {acc_l:.4f}")
+    per_level_text = "\n".join(per_level_lines)
+    print(per_level_text)
+
     # 写报告
     with open(report_path, "w", encoding="utf-8") as fout:
-        fout.write("\n".join(lines_out) + "\n" + summary1 + "\n" + summary2 + "\n" + split_info + "\n")
+        fout.write("\n".join(lines_out) + "\n" + summary1 + "\n" + summary2 + "\n" + per_level_text + "\n" + split_info + "\n")
 
     if mismatches:
         with open(mismatch_path, "w", encoding="utf-8") as fm:
